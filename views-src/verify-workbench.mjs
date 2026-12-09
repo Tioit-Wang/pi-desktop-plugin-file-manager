@@ -26,8 +26,9 @@ try {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityRail, StatusBar, ContentBar, Segmented } from ${JSON.stringify(join(here, "src/components/Workbench.tsx"))};
+import { sidebarBounds, sidebarDragWidth, sidebarKeyDelta } from ${JSON.stringify(join(here, "src/lib/sidebarSize.ts"))};
 import { makeT, COPY_TABLES } from ${JSON.stringify(join(here, "src/i18n.ts"))};
-export { COPY_TABLES };
+export { COPY_TABLES, sidebarBounds, sidebarDragWidth, sidebarKeyDelta };
 const t = makeT("en");
 export function rail(props) {
   return renderToStaticMarkup(React.createElement(ActivityRail, {
@@ -82,7 +83,11 @@ export { t };
   assert.doesNotMatch(api.rail({ badge: 0 }), /fm-rail-badge/, "no badge when the tree is clean");
   // Huge counts are capped so the pip cannot spill out of the 40px button.
   assert.match(api.rail({ badge: 1234 }), />99\+</, "counts above 99 are shown as 99+");
-
+  // Horizontal bottom rail follows the sidebar position and uses horizontal orientation.
+  const bottomRight = api.rail({ horizontal: true, position: "right" });
+  assert.match(bottomRight, /class="fm-rail fm-rail-bottom"/, "horizontal rail uses bottom bar class");
+  assert.match(bottomRight, /data-sidebar-position="right"/, "horizontal rail aligns with the sidebar side");
+  assert.match(bottomRight, /aria-orientation="horizontal"/, "horizontal rail advertises horizontal tablist orientation");
   // ── 2. 状态栏：只在有值时出现，并且是可读的事实 ──────────────────────────
   const status = api.status();
   assert.match(status, />main</, "the branch is shown");
@@ -106,14 +111,26 @@ export { t };
   assert.match(api.bar("<b>x</b>"), /class="fm-content-bar"[^>]*>&lt;b&gt;x&lt;\/b&gt;/,
     "the bar hosts whatever toolbar the tab supplies");
 
-  // ── 4. 文案：新界面用到的键中英都有 ──────────────────────────────────────
+  // ── 4. 侧栏位置：左右停靠时的拖拽方向与键盘步进 ──────────────────────────
+  assert.equal(api.sidebarDragWidth(300, 40, "left", 220, 520), 340, "dragging right grows a left sidebar");
+  assert.equal(api.sidebarDragWidth(300, 40, "right", 220, 520), 260, "dragging right shrinks a right sidebar");
+  assert.equal(api.sidebarDragWidth(300, -40, "right", 220, 520), 340, "dragging left grows a right sidebar");
+  assert.equal(api.sidebarDragWidth(300, -500, "right", 220, 520), 520, "right sidebar drag clamps to max");
+  assert.equal(api.sidebarDragWidth(300, 500, "right", 220, 520), 220, "right sidebar drag clamps to min");
+  assert.equal(api.sidebarKeyDelta("ArrowRight", "left"), 16);
+  assert.equal(api.sidebarKeyDelta("ArrowLeft", "left"), -16);
+  assert.equal(api.sidebarKeyDelta("ArrowLeft", "right"), 16, "ArrowLeft grows a right sidebar");
+  assert.equal(api.sidebarKeyDelta("ArrowRight", "right"), -16, "ArrowRight shrinks a right sidebar");
+  assert.equal(api.sidebarKeyDelta("Enter", "right"), 0);
+
+  // ── 5. 文案：新界面用到的键中英都有 ──────────────────────────────────────
   const { COPY_TABLES } = api;
   assert.deepEqual(Object.keys(COPY_TABLES.zh).sort(), Object.keys(COPY_TABLES.en).sort());
   for (const [locale, copy] of Object.entries(COPY_TABLES)) {
     for (const [key, value] of Object.entries(copy)) assert.ok(value, `missing ${locale} copy for ${key}`);
   }
 
-  console.log("WORKBENCH VERIFY PASSED: rail/status/bar wiring, single selected view, badge caps and bilingual copy");
+  console.log("WORKBENCH VERIFY PASSED: rail/status/bar wiring, single selected view, sidebar side sizing, badge caps and bilingual copy");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

@@ -115,12 +115,16 @@ export type Failure = { ok: false; code: string; message: string };
  */
 export type RepoContext = { workspacePath: string; rootPath: string; projectId?: string };
 
+export type SidebarPosition = "left" | "right";
+
 export type Prefs = {
   splitRatio: number;
   /** Fixed sidebar width; unset for installations with only the legacy ratio. */
   sidebarWidth?: number | null;
+  /** Which side of the workbench body holds the activity rail and sidebar. */
+  sidebarPosition?: SidebarPosition;
   /**
-   * 左侧文件列表是否收起。宿主请求打开文件时会强制收起，并随设置持久化；
+   * 侧栏文件列表是否收起。宿主请求打开文件时会强制收起并持久化；
    * splitRatio 照旧保留，重新展开时按原宽度恢复。
    */
   treeCollapsed: boolean;

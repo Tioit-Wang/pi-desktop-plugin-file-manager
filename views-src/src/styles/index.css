@@ -1700,6 +1700,9 @@ button.fm-rootchip:focus-visible {
   min-height: 0;
 }
 
+.fm-body[data-sidebar-position="right"] {
+  flex-direction: row-reverse;
+}
 .fm-rail {
   display: flex;
   flex: none;
@@ -1710,6 +1713,11 @@ button.fm-rootchip:focus-visible {
   padding: 5px 0;
   border-right: 1px solid var(--border-strong);
   background: color-mix(in oklab, var(--fg) 4%, var(--bg));
+}
+
+.fm-body[data-sidebar-position="right"] .fm-rail {
+  border-right: 0;
+  border-left: 1px solid var(--border-strong);
 }
 
 .fm-rail-views { display: flex; flex-direction: column; gap: 1px; }
@@ -1751,6 +1759,10 @@ button.fm-rootchip:focus-visible {
   background: var(--fg);
 }
 
+.fm-body[data-sidebar-position="right"] .fm-rail-btn[aria-selected="true"]::before {
+  left: auto;
+  right: -5px;
+}
 .fm-rail-badge {
   position: absolute;
   right: 3px;
@@ -1767,6 +1779,57 @@ button.fm-rootchip:focus-visible {
   font-family: var(--mono);
   text-align: center;
 }
+.fm-rail.fm-rail-bottom {
+  flex-direction: row;
+  justify-content: flex-start;
+  width: auto;
+  height: 31px;
+  padding: 0 6px;
+  gap: 2px;
+  border-right: 0;
+  border-top: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.fm-rail.fm-rail-bottom[data-sidebar-position="right"] {
+  justify-content: flex-end;
+}
+
+.fm-rail.fm-rail-bottom .fm-rail-spacer {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border-strong);
+}
+
+.fm-rail.fm-rail-bottom .fm-rail-views {
+  flex-direction: row;
+  gap: 2px;
+}
+
+.fm-rail.fm-rail-bottom .fm-rail-btn {
+  width: 30px;
+  height: 26px;
+  border-radius: 5px;
+}
+
+.fm-rail.fm-rail-bottom .fm-rail-btn[aria-selected="true"]::before {
+  left: 6px;
+  right: 6px;
+  top: auto;
+  bottom: -2px;
+  width: auto;
+  height: 2px;
+}
+
+.fm-rail.fm-rail-bottom .fm-rail-badge {
+  right: 1px;
+  top: 1px;
+  min-width: 13px;
+  height: 13px;
+  line-height: 13px;
+}
 
 /* ── 侧边栏 ───────────────────────────────────────────────────────────────── */
 
@@ -1781,6 +1844,10 @@ button.fm-rootchip:focus-visible {
   container: sidebar / inline-size;
 }
 
+.fm-body[data-sidebar-position="right"] .fm-sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--border-strong);
+}
 .fm-sidebar[hidden], .fm-view[hidden] { display: none; }
 
 .fm-side-head {
