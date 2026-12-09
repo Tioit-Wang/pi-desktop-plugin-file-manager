@@ -86,6 +86,7 @@ export default function App() {
   const [openingPath, setOpeningPath] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Prefs>({
     splitRatio: 0.32,
+    sidebarPosition: "left",
     treeCollapsed: false,
     showIgnored: false,
     watchFiles: true,
@@ -906,7 +907,8 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [query, runSearch]);
 
-  const sidebar = useSidebarSize(bodyRef, prefs.sidebarWidth, prefs.splitRatio, width => persistPrefs({ sidebarWidth: width }));
+  const sidebarPosition = prefs.sidebarPosition === "right" ? "right" : "left";
+  const sidebar = useSidebarSize(bodyRef, prefs.sidebarWidth, prefs.splitRatio, width => persistPrefs({ sidebarWidth: width }), sidebarPosition);
   const repoContext = useMemo<RepoContext | null>(() => root && activeRoot && !remoteReadOnly ? {
     workspacePath: root.path, rootPath: activeRoot.path, projectId: root.projectId,
   } : null, [root, activeRoot?.path, remoteReadOnly]);
@@ -1401,7 +1403,7 @@ export default function App() {
       </header>
       {globalError && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
 
-      <div ref={bodyRef} className="fm-body" data-resizing={sidebar.dragging || undefined}>
+      <div ref={bodyRef} className="fm-body" data-sidebar-position={sidebarPosition} data-resizing={sidebar.dragging || undefined}>
         <ActivityRail
           view={view}
           onView={showView}
@@ -1413,6 +1415,19 @@ export default function App() {
           <button
             type="button"
             className="fm-rail-btn"
+            aria-label={t(sidebarPosition === "right" ? "moveSidebarLeft" : "moveSidebarRight")}
+            title={t(sidebarPosition === "right" ? "moveSidebarLeft" : "moveSidebarRight")}
+            onClick={() => persistPrefs({ sidebarPosition: sidebarPosition === "right" ? "left" : "right" })}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d={sidebarPosition === "right" ? "M9 4v16" : "M15 4v16"} />
+              <path d={sidebarPosition === "right" ? "m14 9-3 3 3 3" : "m10 9 3 3-3 3"} />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="fm-rail-btn"
             aria-expanded={sidebarOpen}
             aria-controls="fm-sidebar"
             aria-label={t("toggleSidebar")}
@@ -1421,7 +1436,7 @@ export default function App() {
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M9 4v16" />
+              <path d={sidebarPosition === "right" ? "M15 4v16" : "M9 4v16"} />
             </svg>
           </button>
         </ActivityRail>

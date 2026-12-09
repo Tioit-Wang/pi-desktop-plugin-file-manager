@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { SidebarPosition } from "./rpc";
 
 const DEFAULT = 300;
 const MIN = 220;
@@ -14,8 +15,20 @@ export function sidebarBounds(bodyWidth: number) {
   return { min: Math.min(MIN, max), max };
 }
 
+export function sidebarDragWidth(initial: number, deltaX: number, position: SidebarPosition, min: number, max: number) {
+  const direction = position === "right" ? -1 : 1;
+  return clamp(initial + deltaX * direction, min, max);
+}
+
+export function sidebarKeyDelta(key: string, position: SidebarPosition) {
+  const direction = position === "right" ? -1 : 1;
+  if (key === "ArrowLeft") return -16 * direction;
+  if (key === "ArrowRight") return 16 * direction;
+  return 0;
+}
+
 export function useSidebarSize(body: RefObject<HTMLDivElement>, widthPreference: number | null | undefined,
-  legacyRatio: number, persist: (width: number) => void) {
+  legacyRatio: number, persist: (width: number) => void, position: SidebarPosition = "left") {
   const [bodyWidth, setBodyWidth] = useState(0);
   const [dragSize, setDragSize] = useState<number | null>(null);
   const drag = useRef<{ id: number; x: number; initial: number } | null>(null);
@@ -48,19 +61,19 @@ export function useSidebarSize(body: RefObject<HTMLDivElement>, widthPreference:
       },
       onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => {
         const start = drag.current;
-        if (start?.id === event.pointerId) setDragSize(clamp(start.initial + event.clientX - start.x, min, max));
+        if (start?.id === event.pointerId) setDragSize(sidebarDragWidth(start.initial, event.clientX - start.x, position, min, max));
       },
       onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => {
         const start = drag.current;
         if (start?.id !== event.pointerId) return;
-        const next = clamp(start.initial + event.clientX - start.x, min, max);
+        const next = sidebarDragWidth(start.initial, event.clientX - start.x, position, min, max);
         if (next !== start.initial) save(next);
         abort();
       },
       onLostPointerCapture: abort,
       onPointerCancel: abort,
       onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
-        const delta = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
+        const delta = sidebarKeyDelta(event.key, position);
         if (!delta && event.key !== "Home" && event.key !== "End") return;
         event.preventDefault();
         const next = event.key === "Home" ? min : event.key === "End" ? max : clamp(width + delta, min, max);

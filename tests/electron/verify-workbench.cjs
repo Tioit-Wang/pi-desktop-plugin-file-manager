@@ -123,6 +123,24 @@ async function verify() {
     await page.mouse.move(handle.x + 2, handle.y + 35);
     await page.mouse.down(); await page.mouse.move(handle.x + 26, handle.y + 35, { steps: 4 }); await page.mouse.up();
     assert.equal(await separator.getAttribute('aria-valuenow'), '340');
+    await button('Move sidebar to right').click();
+    await page.locator('.fm-body[data-sidebar-position="right"]').waitFor();
+    const rightLayout = await page.evaluate(() => ({
+      content: document.querySelector('.fm-content').getBoundingClientRect(),
+      sidebar: document.querySelector('#fm-sidebar').getBoundingClientRect(),
+      rail: document.querySelector('.fm-rail').getBoundingClientRect(),
+    }));
+    assert.ok(rightLayout.content.right <= rightLayout.sidebar.left + 1 && rightLayout.sidebar.right <= rightLayout.rail.left + 1, JSON.stringify(rightLayout));
+    await separator.press('ArrowLeft');
+    assert.equal(await separator.getAttribute('aria-valuenow'), '356');
+    const rightHandle = await separator.boundingBox();
+    await page.mouse.move(rightHandle.x + 2, rightHandle.y + 35);
+    await page.mouse.down(); await page.mouse.move(rightHandle.x + 16, rightHandle.y + 35, { steps: 4 }); await page.mouse.up();
+    assert.equal(await separator.getAttribute('aria-valuenow'), '340');
+    assert.equal((await prefs()).sidebarPosition, 'right');
+    await button('Move sidebar to left').click();
+    await page.locator('.fm-body[data-sidebar-position="left"]').waitFor();
+    assert.equal((await prefs()).sidebarPosition, 'left');
     await row('src').click(); await row(note).click();
     await editor.getByText('working pipeline', { exact: true }).waitFor();
     await status.locator('.fm-status-position').getByText('Ln 1, Col 1').waitFor();

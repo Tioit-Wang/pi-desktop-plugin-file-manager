@@ -1700,6 +1700,9 @@ button.fm-rootchip:focus-visible {
   min-height: 0;
 }
 
+.fm-body[data-sidebar-position="right"] {
+  flex-direction: row-reverse;
+}
 .fm-rail {
   display: flex;
   flex: none;
@@ -1712,6 +1715,10 @@ button.fm-rootchip:focus-visible {
   background: color-mix(in oklab, var(--fg) 4%, var(--bg));
 }
 
+.fm-body[data-sidebar-position="right"] .fm-rail {
+  border-right: 0;
+  border-left: 1px solid var(--border-strong);
+}
 .fm-rail-views { display: flex; flex-direction: column; gap: 1px; }
 
 .fm-rail-btn {
@@ -1751,6 +1758,10 @@ button.fm-rootchip:focus-visible {
   background: var(--fg);
 }
 
+.fm-body[data-sidebar-position="right"] .fm-rail-btn[aria-selected="true"]::before {
+  left: auto;
+  right: -5px;
+}
 .fm-rail-badge {
   position: absolute;
   right: 3px;
@@ -1781,6 +1792,10 @@ button.fm-rootchip:focus-visible {
   container: sidebar / inline-size;
 }
 
+.fm-body[data-sidebar-position="right"] .fm-sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--border-strong);
+}
 .fm-sidebar[hidden], .fm-view[hidden] { display: none; }
 
 .fm-side-head {
