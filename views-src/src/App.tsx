@@ -1404,43 +1404,6 @@ export default function App() {
       {globalError && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
 
       <div ref={bodyRef} className="fm-body" data-sidebar-position={sidebarPosition} data-resizing={sidebar.dragging || undefined}>
-        <ActivityRail
-          view={view}
-          onView={showView}
-          hidden={!sidebarOpen}
-          badge={git.changesReady && git.snapshot ? git.snapshot.entries.length : gitSummary?.total ?? 0}
-          label={t("workbenchViews")}
-          labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit") }}
-        >
-          <button
-            type="button"
-            className="fm-rail-btn"
-            aria-label={t(sidebarPosition === "right" ? "moveSidebarLeft" : "moveSidebarRight")}
-            title={t(sidebarPosition === "right" ? "moveSidebarLeft" : "moveSidebarRight")}
-            onClick={() => persistPrefs({ sidebarPosition: sidebarPosition === "right" ? "left" : "right" })}
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d={sidebarPosition === "right" ? "M9 4v16" : "M15 4v16"} />
-              <path d={sidebarPosition === "right" ? "m14 9-3 3 3 3" : "m10 9 3 3-3 3"} />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="fm-rail-btn"
-            aria-expanded={sidebarOpen}
-            aria-controls="fm-sidebar"
-            aria-label={t("toggleSidebar")}
-            title={`${t("toggleSidebar")} · Ctrl+B`}
-            onClick={() => persistPrefs({ treeCollapsed: !prefs.treeCollapsed })}
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d={sidebarPosition === "right" ? "M15 4v16" : "M9 4v16"} />
-            </svg>
-          </button>
-        </ActivityRail>
-
         <aside
           id="fm-sidebar" className="fm-sidebar" role="tabpanel" hidden={!sidebarOpen}
           style={{ width: sidebar.width }} aria-labelledby={segmentId("fm-sidebar", view)}
@@ -1696,7 +1659,44 @@ export default function App() {
           </div>
         </section>
       </div>
-
+      <ActivityRail
+        horizontal
+        position={sidebarPosition}
+        view={view}
+        onView={showView}
+        hidden={!sidebarOpen}
+        badge={git.changesReady && git.snapshot ? git.snapshot.entries.length : gitSummary?.total ?? 0}
+        label={t("workbenchViews")}
+        labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit") }}
+      >
+        <button
+          type="button"
+          className="fm-rail-btn"
+          aria-label={t(sidebarPosition === "right" ? "moveSidebarLeft" : "moveSidebarRight")}
+          title={t(sidebarPosition === "right" ? "moveSidebarLeft" : "moveSidebarRight")}
+          onClick={() => persistPrefs({ sidebarPosition: sidebarPosition === "right" ? "left" : "right" })}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d={sidebarPosition === "right" ? "M9 4v16" : "M15 4v16"} />
+            <path d={sidebarPosition === "right" ? "m14 9-3 3 3 3" : "m10 9 3 3-3 3"} />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="fm-rail-btn"
+          aria-expanded={sidebarOpen}
+          aria-controls="fm-sidebar"
+          aria-label={t("toggleSidebar")}
+          title={`${t("toggleSidebar")} · Ctrl+B`}
+          onClick={() => persistPrefs({ treeCollapsed: !prefs.treeCollapsed })}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d={sidebarPosition === "right" ? "M15 4v16" : "M9 4v16"} />
+          </svg>
+        </button>
+      </ActivityRail>
       <StatusBar
         t={t}
         branch={syncInfo?.state === "repository" ? syncInfo.branch || gitSummary?.branch || null : gitSummary?.branch ?? null}

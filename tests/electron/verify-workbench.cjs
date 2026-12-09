@@ -96,10 +96,10 @@ async function verify() {
     const viewport = async () => {
       const dimensions = await page.evaluate(() => {
         const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
-        return { width: innerWidth, page: document.documentElement.scrollWidth, rail: rect('.fm-rail')?.width,
+        return { width: innerWidth, page: document.documentElement.scrollWidth, railHeight: rect('.fm-rail')?.height,
           sidebar: rect('#fm-sidebar')?.width, content: rect('.fm-content')?.width, right: rect('.fm-topbar-tools')?.right };
       });
-      assert.equal(dimensions.rail, 46);
+      assert.equal(dimensions.railHeight, 31);
       assert.ok(dimensions.page <= dimensions.width + 1 && dimensions.right <= dimensions.width, JSON.stringify(dimensions));
       return dimensions;
     };
@@ -129,8 +129,9 @@ async function verify() {
       content: document.querySelector('.fm-content').getBoundingClientRect(),
       sidebar: document.querySelector('#fm-sidebar').getBoundingClientRect(),
       rail: document.querySelector('.fm-rail').getBoundingClientRect(),
+      railViews: document.querySelector('.fm-rail-views').getBoundingClientRect(),
     }));
-    assert.ok(rightLayout.content.right <= rightLayout.sidebar.left + 1 && rightLayout.sidebar.right <= rightLayout.rail.left + 1, JSON.stringify(rightLayout));
+    assert.ok(rightLayout.content.right <= rightLayout.sidebar.left + 1 && rightLayout.railViews.left > rightLayout.rail.left + rightLayout.rail.width / 2, JSON.stringify(rightLayout));
     await separator.press('ArrowLeft');
     assert.equal(await separator.getAttribute('aria-valuenow'), '356');
     const rightHandle = await separator.boundingBox();
@@ -170,7 +171,7 @@ async function verify() {
     await page.keyboard.insertText('Draft: ');
     await editor.getByText('Draft: working pipeline', { exact: true }).waitFor();
 
-    await railTab('Explorer').press('ArrowDown'); await focus(railTab('Search')); await select(railTab('Search'));
+    await railTab('Explorer').press('ArrowRight'); await focus(railTab('Search')); await select(railTab('Search'));
     assert.equal(await sidebar.getByRole('tree').count(), 0);
     await page.keyboard.press(`${mod}+Shift+f`);
     const search = sidebar.getByRole('textbox', { name: 'Search files', exact: true });

@@ -4,7 +4,7 @@ import type { SidebarPosition } from "./rpc";
 const DEFAULT = 300;
 const MIN = 220;
 const MAX = 520;
-const CHROME = 46 + 4; // activity rail and splitter
+const CHROME = 4; // splitter (activity bar sits at the bottom)
 const clamp = (value: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, value)));
 
 export function sidebarBounds(bodyWidth: number) {

@@ -701,7 +701,7 @@ export const COPY_TABLES = {
     modeOnlyChange: "仅文件模式发生变化。",
     goToFile: "在资源管理器中显示",
     emptyWorkspaceTitle: "还没有打开的文件",
-    emptyWorkspaceCopy: "从左侧资源管理器选择文件，或按 Ctrl+Shift+G 查看变更。",
+    emptyWorkspaceCopy: "从资源管理器选择文件，或按 Ctrl+Shift+G 查看变更。",
     shortcutsTitle: "快捷键与说明",
     shortcutsCopy: "Ctrl+Shift+E 资源管理器 · Ctrl+Shift+F 搜索 · Ctrl+Shift+G 源代码管理 · Ctrl+S 保存 · Ctrl+W 关闭标签",
     previewBadge: "差异预览",

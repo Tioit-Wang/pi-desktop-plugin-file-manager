@@ -20,21 +20,21 @@ export function nextTab(event: KeyboardEvent<HTMLButtonElement>, vertical = fals
   return tabs[next];
 }
 
-export function ActivityRail({ view, onView, labels, badge, hidden, children, label = labels.files }: {
+export function ActivityRail({ view, onView, labels, badge, hidden, children, label = labels.files, horizontal = false, position = "left" }: {
   view: SidebarView; onView: (view: SidebarView, toggle: boolean) => void;
-  labels: Record<SidebarView, string>; badge: number; hidden: boolean; label?: string; children?: ReactNode;
+  labels: Record<SidebarView, string>; badge: number; hidden: boolean; label?: string; children?: ReactNode; horizontal?: boolean; position?: "left" | "right";
 }) {
-  return <div className="fm-rail">
-    <nav className="fm-rail-views" role="tablist" aria-label={label} aria-orientation="vertical">
+  return <div className={horizontal ? "fm-rail fm-rail-bottom" : "fm-rail"} data-sidebar-position={horizontal ? position : undefined}>
+    <nav className="fm-rail-views" role="tablist" aria-label={label} aria-orientation={horizontal ? "horizontal" : "vertical"}>
       {(["files", "search", "git"] as const).map(id => <button key={id} type="button" role="tab" className="fm-rail-btn"
         id={segmentId("fm-sidebar", id)} data-view={id} aria-controls="fm-sidebar" aria-selected={!hidden && view === id}
         aria-label={labels[id]} title={labels[id]} tabIndex={view === id ? 0 : -1} onClick={() => onView(id, true)}
         onKeyDown={event => {
-          const tab = nextTab(event, true);
+          const tab = nextTab(event, !horizontal);
           if (tab) onView(tab.dataset.view as SidebarView, false);
         }}>
-        {id === "git" ? <GitIcon name="branch" size={20} /> :
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {id === "git" ? <GitIcon name="branch" size={horizontal ? 16 : 20} /> :
+          <svg width={horizontal ? 16 : 20} height={horizontal ? 16 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             {id === "files" ? <path d="M3 6h6l2 2h10v12H3z" /> : <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>}
           </svg>}
         {id === "git" && badge > 0 && <span className="fm-rail-badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span>}

@@ -83,7 +83,11 @@ export { t };
   assert.doesNotMatch(api.rail({ badge: 0 }), /fm-rail-badge/, "no badge when the tree is clean");
   // Huge counts are capped so the pip cannot spill out of the 40px button.
   assert.match(api.rail({ badge: 1234 }), />99\+</, "counts above 99 are shown as 99+");
-
+  // Horizontal bottom rail follows the sidebar position and uses horizontal orientation.
+  const bottomRight = api.rail({ horizontal: true, position: "right" });
+  assert.match(bottomRight, /class="fm-rail fm-rail-bottom"/, "horizontal rail uses bottom bar class");
+  assert.match(bottomRight, /data-sidebar-position="right"/, "horizontal rail aligns with the sidebar side");
+  assert.match(bottomRight, /aria-orientation="horizontal"/, "horizontal rail advertises horizontal tablist orientation");
   // ── 2. 状态栏：只在有值时出现，并且是可读的事实 ──────────────────────────
   const status = api.status();
   assert.match(status, />main</, "the branch is shown");
