@@ -2,8 +2,9 @@
 /**
  * The workbench shell: activity rail + one swappable sidebar + tabbed content.
  *
- * Static render checks for the real workbench primitives. Keyboard behavior,
- * view mounting and Git operation lifecycles are covered in Electron.
+ * Static render checks for the real workbench primitives, side-aware sizing
+ * and main-process sidebarPosition persistence. Keyboard behavior, view
+ * mounting and Git operation lifecycles are covered in Electron.
  *
  * Run: node verify-workbench.mjs
  */
@@ -26,8 +27,9 @@ try {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityRail, StatusBar, ContentBar, Segmented } from ${JSON.stringify(join(here, "src/components/Workbench.tsx"))};
+import { sidebarBounds, sidebarDragWidth, sidebarKeyDelta } from ${JSON.stringify(join(here, "src/lib/sidebarSize.ts"))};
 import { makeT, COPY_TABLES } from ${JSON.stringify(join(here, "src/i18n.ts"))};
-export { COPY_TABLES };
+export { COPY_TABLES, sidebarBounds, sidebarDragWidth, sidebarKeyDelta };
 const t = makeT("en");
 export function rail(props) {
   return renderToStaticMarkup(React.createElement(ActivityRail, {
@@ -80,8 +82,17 @@ export { t };
   assert.match(collapsed, /fm-rail-badge/, "the badge keeps reporting dirty files while collapsed");
   // A zero count must not render a badge at all.
   assert.doesNotMatch(api.rail({ badge: 0 }), /fm-rail-badge/, "no badge when the tree is clean");
-  // Huge counts are capped so the pip cannot spill out of the 40px button.
+  // Huge counts are capped so the badge stays compact.
   assert.match(api.rail({ badge: 1234 }), />99\+</, "counts above 99 are shown as 99+");
+  // Horizontal bottom rail follows the sidebar position (left default and right) with horizontal orientation.
+  const bottomLeft = api.rail({ horizontal: true });
+  assert.match(bottomLeft, /class="fm-rail fm-rail-bottom"/, "horizontal rail uses bottom bar class");
+  assert.match(bottomLeft, /data-sidebar-position="left"/, "horizontal rail defaults to left alignment");
+  assert.match(bottomLeft, /aria-orientation="horizontal"/, "horizontal rail advertises horizontal tablist orientation");
+  const bottomRight = api.rail({ horizontal: true, position: "right" });
+  assert.match(bottomRight, /class="fm-rail fm-rail-bottom"/, "horizontal rail uses bottom bar class");
+  assert.match(bottomRight, /data-sidebar-position="right"/, "horizontal rail aligns with the sidebar side");
+  assert.match(bottomRight, /aria-orientation="horizontal"/, "horizontal rail advertises horizontal tablist orientation");
 
   // ── 2. 状态栏：只在有值时出现，并且是可读的事实 ──────────────────────────
   const status = api.status();
@@ -106,14 +117,66 @@ export { t };
   assert.match(api.bar("<b>x</b>"), /class="fm-content-bar"[^>]*>&lt;b&gt;x&lt;\/b&gt;/,
     "the bar hosts whatever toolbar the tab supplies");
 
-  // ── 4. 文案：新界面用到的键中英都有 ──────────────────────────────────────
+  // ── 4. 侧栏宽度边界（底部活动栏 CHROME = 4）与左右停靠拖拽/键盘方向 ───
+  assert.deepEqual(api.sidebarBounds(0), { min: 220, max: 520 }, "unmeasured body falls back to defaults");
+  // 600px body minus 4px splitter = 596px available; reserving 280px leaves 316px max (46px more than old vertical rail).
+  assert.deepEqual(api.sidebarBounds(600), { min: 220, max: 316 }, "sidebarBounds accounts only for the 4px splitter");
+  // 400px narrow body: 396 - ceil(396 * 0.56) = 396 - 222 = 174, clamping min down to max.
+  assert.deepEqual(api.sidebarBounds(400), { min: 174, max: 174 }, "narrow body reserves content width");
+  assert.equal(api.sidebarDragWidth(300, 40, "left", 220, 520), 340, "dragging right grows a left sidebar");
+  assert.equal(api.sidebarDragWidth(300, 40, "right", 220, 520), 260, "dragging right shrinks a right sidebar");
+  assert.equal(api.sidebarDragWidth(300, -40, "right", 220, 520), 340, "dragging left grows a right sidebar");
+  assert.equal(api.sidebarDragWidth(300, -500, "right", 220, 520), 520, "right sidebar drag clamps to max");
+  assert.equal(api.sidebarDragWidth(300, 500, "right", 220, 520), 220, "right sidebar drag clamps to min");
+  assert.equal(api.sidebarKeyDelta("ArrowRight", "left"), 16);
+  assert.equal(api.sidebarKeyDelta("ArrowLeft", "left"), -16);
+  assert.equal(api.sidebarKeyDelta("ArrowLeft", "right"), 16, "ArrowLeft grows a right sidebar");
+  assert.equal(api.sidebarKeyDelta("ArrowRight", "right"), -16, "ArrowRight shrinks a right sidebar");
+  assert.equal(api.sidebarKeyDelta("Enter", "right"), 0);
+
+  // ── 5. 主进程 prefs：sidebarPosition 默认值、持久化与非法值过滤 ─────────
+  const previousPi = globalThis.pi;
+  let storedSettings = { fmPrefs: { sidebarWidth: 320 } }; // legacy persisted prefs without sidebarPosition
+  globalThis.pi = {
+    workspace: { get: async () => null },
+    plugin: {
+      getDataPath: async () => join(temp, "data"),
+      getSettings: async () => storedSettings,
+      setSettings: async (value) => { storedSettings = value; },
+    },
+    fs: {},
+  };
+  try {
+    const req = createRequire(import.meta.url);
+    const mainPath = join(here, "..", "main.js");
+    delete req.cache[req.resolve(mainPath)];
+    const plugin = req(mainPath);
+    await plugin.onLoad();
+    const hello = await plugin.onPanelInvoke("fm.hello", {});
+    assert.equal(hello.ok, true);
+    assert.equal(hello.prefs.sidebarPosition, "left", "legacy prefs without sidebarPosition default to left");
+    assert.equal(hello.prefs.sidebarWidth, 320, "existing sidebarWidth is preserved");
+    const rightRes = await plugin.onPanelInvoke("fm.prefs.set", { partial: { sidebarPosition: "right" } });
+    assert.equal(rightRes.prefs.sidebarPosition, "right", "sidebarPosition accepts right");
+    assert.equal(storedSettings.fmPrefs.sidebarPosition, "right", "sidebarPosition persists to plugin settings");
+    const invalidRes = await plugin.onPanelInvoke("fm.prefs.set", { partial: { sidebarPosition: "top" } });
+    assert.equal(invalidRes.prefs.sidebarPosition, "right", "invalid sidebarPosition is ignored");
+    const leftRes = await plugin.onPanelInvoke("fm.prefs.set", { partial: { sidebarPosition: "left" } });
+    assert.equal(leftRes.prefs.sidebarPosition, "left", "sidebarPosition switches back to left");
+    await plugin.onUnload();
+  } finally {
+    if (previousPi === undefined) delete globalThis.pi;
+    else globalThis.pi = previousPi;
+  }
+
+  // ── 6. 文案：新界面用到的键中英都有 ──────────────────────────────────────
   const { COPY_TABLES } = api;
   assert.deepEqual(Object.keys(COPY_TABLES.zh).sort(), Object.keys(COPY_TABLES.en).sort());
   for (const [locale, copy] of Object.entries(COPY_TABLES)) {
     for (const [key, value] of Object.entries(copy)) assert.ok(value, `missing ${locale} copy for ${key}`);
   }
 
-  console.log("WORKBENCH VERIFY PASSED: rail/status/bar wiring, single selected view, badge caps and bilingual copy");
+  console.log("WORKBENCH VERIFY PASSED: rail/status/bar wiring, single selected view, sidebar bounds/side/prefs, badge caps and bilingual copy");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

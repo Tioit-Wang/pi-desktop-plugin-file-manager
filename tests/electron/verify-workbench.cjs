@@ -11,7 +11,8 @@ const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 async function verify() {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'pifm-workbench-'));
+  // Canonical temp path: macOS aliases /var to /private/var, which the Git layout guard rejects.
+  const temp = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'pifm-workbench-'));
   const project = path.join(temp, 'project');
   const evidence = process.env.PDF_EVIDENCE_DIR;
   const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: project, encoding: 'utf8' }).trim();
@@ -96,10 +97,10 @@ async function verify() {
     const viewport = async () => {
       const dimensions = await page.evaluate(() => {
         const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
-        return { width: innerWidth, page: document.documentElement.scrollWidth, rail: rect('.fm-rail')?.width,
+        return { width: innerWidth, page: document.documentElement.scrollWidth, railHeight: rect('.fm-rail')?.height,
           sidebar: rect('#fm-sidebar')?.width, content: rect('.fm-content')?.width, right: rect('.fm-topbar-tools')?.right };
       });
-      assert.equal(dimensions.rail, 46);
+      assert.equal(dimensions.railHeight, 31);
       assert.ok(dimensions.page <= dimensions.width + 1 && dimensions.right <= dimensions.width, JSON.stringify(dimensions));
       return dimensions;
     };
@@ -123,6 +124,22 @@ async function verify() {
     await page.mouse.move(handle.x + 2, handle.y + 35);
     await page.mouse.down(); await page.mouse.move(handle.x + 26, handle.y + 35, { steps: 4 }); await page.mouse.up();
     assert.equal(await separator.getAttribute('aria-valuenow'), '340');
+    await button('Move sidebar to right').click();
+    await page.locator('.fm-body[data-sidebar-position="right"]').waitFor();
+    const rightLayout = await page.evaluate(() => ({
+      content: document.querySelector('.fm-content').getBoundingClientRect(),
+      sidebar: document.querySelector('#fm-sidebar').getBoundingClientRect(),
+      rail: document.querySelector('.fm-rail').getBoundingClientRect(),
+      railViews: document.querySelector('.fm-rail-views').getBoundingClientRect(),
+    }));
+    assert.ok(rightLayout.content.right <= rightLayout.sidebar.left + 1 && rightLayout.railViews.left > rightLayout.rail.left + rightLayout.rail.width / 2, JSON.stringify(rightLayout));
+    await separator.press('ArrowLeft');
+    assert.equal(await separator.getAttribute('aria-valuenow'), '356');
+    const rightHandle = await separator.boundingBox();
+    await page.mouse.move(rightHandle.x + 2, rightHandle.y + 35);
+    await page.mouse.down(); await page.mouse.move(rightHandle.x + 18, rightHandle.y + 35, { steps: 4 }); await page.mouse.up();
+    assert.equal(await separator.getAttribute('aria-valuenow'), '340');
+    assert.equal((await prefs()).sidebarPosition, 'right');
     await row('src').click(); await row(note).click();
     await editor.getByText('working pipeline', { exact: true }).waitFor();
     await status.locator('.fm-status-position').getByText('Ln 1, Col 1').waitFor();
@@ -137,9 +154,14 @@ async function verify() {
     await doc.click(); await wrapState(false);
     await page.reload();
     await row('src').waitFor();
+    await page.locator('.fm-body[data-sidebar-position="right"]').waitFor();
+    assert.equal((await prefs()).sidebarPosition, 'right');
     assert.equal(await separator.getAttribute('aria-valuenow'), '340');
     assert.equal((await prefs()).sidebarWidth, 340);
     assert.equal((await prefs()).wrapLines, false);
+    await button('Move sidebar to left').click();
+    await page.locator('.fm-body[data-sidebar-position="left"]').waitFor();
+    assert.equal((await prefs()).sidebarPosition, 'left');
     await row('src').click(); await row(note).click(); await wrapState(false);
     const fileModes = page.getByRole('tablist', { name: 'View', exact: true });
     await fileModes.getByRole('tab', { name: 'Changes', exact: true }).click();
@@ -152,7 +174,7 @@ async function verify() {
     await page.keyboard.insertText('Draft: ');
     await editor.getByText('Draft: working pipeline', { exact: true }).waitFor();
 
-    await railTab('Explorer').press('ArrowDown'); await focus(railTab('Search')); await select(railTab('Search'));
+    await railTab('Explorer').press('ArrowRight'); await focus(railTab('Search')); await select(railTab('Search'));
     assert.equal(await sidebar.getByRole('tree').count(), 0);
     await page.keyboard.press(`${mod}+Shift+f`);
     const search = sidebar.getByRole('textbox', { name: 'Search files', exact: true });
@@ -384,6 +406,7 @@ async function verify() {
       window.webContents.send('test:appearance:changed', global.testAppearance);
     });
     await page.getByRole('tab', { name: '源代码管理', exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector('#fm-sidebar').getBoundingClientRect().width < 220);
     const narrow = await viewport();
     assert.equal(narrow.width, 480);
     assert.ok(narrow.sidebar < 220 && narrow.content > 200, JSON.stringify(narrow));
