@@ -73,17 +73,24 @@ export function watchAppearance(
     onChange(appearance ?? {}, base, locale);
   };
 
+  let inFlight = false;
+  let disposed = false;
+
   const read = () => {
+    if (inFlight || disposed) return;
+    inFlight = true;
     invoke<Appearance>("app.getAppearance")
-      .then(push)
-      .catch(() => push(null));
+      .then((value) => { if (!disposed) push(value); })
+      .catch(() => { if (!disposed) push(null); })
+      .finally(() => { inFlight = false; });
   };
 
   read();
-  const unsubscribe = on("appearance:changed", (payload) => push(payload as Appearance));
+  const unsubscribe = on("appearance:changed", (payload) => { if (!disposed) push(payload as Appearance); });
   const timer = window.setInterval(read, POLL_MS);
 
   return () => {
+    disposed = true;
     window.clearInterval(timer);
     unsubscribe();
   };

@@ -1,15 +1,15 @@
 /**
  * 当前项目（0.5.0 起：一个项目可以是一组本地文件夹）。
  *
- * 宿主没有暴露「工作区已切换」的推送（仅独立面板窗有事件），因此沿用宿主
- * 内置 pi.files 的做法：低频轮询 workspace.get()，项目一变就整体重载。
- * workspace.get 不需要任何权限，且返回的是绝对路径。
+ * 优先订阅宿主推送的 `workspace:changed` 事件即时切换，同时保留低频轮询
+ * `workspace.get()` 作为兜底（兼容未推送该事件的旧宿主）。轮询带在途防重，
+ * 避免待机预热页在未激活期间堆积重复调用。
  *
  * 轮询的判断键不能只看主根路径：只在组里加 / 减一个文件夹时主根是不变的。
  * 组身份（projectId 或主根路径）与 roots 列表一起进键，任何一个变了都重载。
  */
 
-import { invoke } from "./bridge";
+import { invoke, on } from "./bridge";
 import { normalizeRoots, projectKeyOf, type ProjectWorkspace } from "./roots";
 
 export type Workspace = ProjectWorkspace;
@@ -29,16 +29,41 @@ export function workspaceKey(workspace: Workspace | null): string | null {
 
 export function watchWorkspace(onChange: (workspace: Workspace | null) => void): () => void {
   let last: string | null | undefined;
+  let inFlight = false;
+  let disposed = false;
 
-  const tick = async () => {
-    const workspace = await getWorkspace();
+  const apply = (workspace: Workspace | null) => {
+    if (disposed) return;
     const key = workspaceKey(workspace);
     if (key === last) return;
     last = key;
     onChange(workspace);
   };
 
+  const tick = async () => {
+    if (inFlight || disposed) return;
+    inFlight = true;
+    try {
+      apply(await getWorkspace());
+    } finally {
+      inFlight = false;
+    }
+  };
+
   void tick();
+  const unsubscribe = on("workspace:changed", (payload) => {
+    // Host broadcasts either a full Workspace payload or a lightweight signal;
+    // when full workspace fields are present apply directly, otherwise re-read.
+    if (payload && typeof payload === "object" && "path" in (payload as Record<string, unknown>)) {
+      apply(payload as Workspace);
+    } else {
+      void tick();
+    }
+  });
   const timer = window.setInterval(() => void tick(), POLL_MS);
-  return () => window.clearInterval(timer);
+  return () => {
+    disposed = true;
+    window.clearInterval(timer);
+    unsubscribe();
+  };
 }
