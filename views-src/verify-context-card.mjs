@@ -2,7 +2,7 @@
 // then check that the view reads the location they reveal. No user projects or remotes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -38,9 +38,10 @@ try {
   let ws = { projectId: "fixture", path: repo, sessionId: "s1", roots: [{ path: repo, primary: true }] };
   const reveals = [];
   const refreshes = [];
+  let activeSession = { sessionId: "s1", projectPath: ws.path };
   globalThis.pi = {
     workspace: { get: async () => ws },
-    session: { getActive: async () => ({ sessionId: "s1", projectPath: ws.path }) },
+    session: { getActive: async () => activeSession },
     plugin: { getSettings: async () => ({}), getDataPath: async () => tmp, setSettings: async () => {} },
     ui: {
       revealView: async (input) => { reveals.push(input); },
@@ -87,6 +88,46 @@ try {
   assert.ok(commitRes.ok, JSON.stringify(commitRes));
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(refreshes.some((entry) => entry.id === "history" && entry.sessionId === "s1"), "commit notifies host context card");
+  // Committing while the active session belongs to a different project must NOT refresh that unrelated session.
+  const otherProj = join(tmp, "other-project");
+  mkdirSync(otherProj);
+  const refreshesBeforeOther = refreshes.length;
+  activeSession = { sessionId: "s-other", projectPath: otherProj };
+  writeFileSync(join(repo, "file.txt"), "15\n");
+  const st2 = await plugin.onPanelInvoke("fm.git.changes", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo });
+  await plugin.onPanelInvoke("fm.git.stage", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo, path: "file.txt", revision: st2.revision });
+  const st2Staged = await plugin.onPanelInvoke("fm.git.changes", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo });
+  const commitOther = await plugin.onPanelInvoke("fm.git.commit", { workspacePath: ws.path, projectId: ws.projectId, rootPath: repo, message: "Background commit", revision: st2Staged.revision });
+  assert.ok(commitOther.ok, JSON.stringify(commitOther));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(refreshes.length, refreshesBeforeOther, "unrelated active session is not refreshed on background commit");
+  activeSession = { sessionId: "s1", projectPath: ws.path };
+  // Changing .git/config (e.g. core.worktree) must invalidate the cached history and re-run layout checks.
+  const preConfigRows = await items();
+  assert.ok(preConfigRows.length > 0);
+  const altWorktree = join(tmp, "alt-worktree");
+  mkdirSync(altWorktree);
+  appendFileSync(join(repo, ".git", "config"), `\n[core]\n\tworktree = ${altWorktree}\n`);
+  assert.deepEqual(await items(), [], "mutating .git/config invalidates history cache and rejects redirected worktree");
+  git("config", "--unset", "core.worktree");
+  assert.ok((await items()).length > 0, "restored .git/config allows history again");
+  // Symlinked intermediate branch directory under refs/heads/ must not hit cache blindly.
+  if (process.platform !== "win32") {
+    git("checkout", "-q", "-b", "nested/topic");
+    const nestedRows = await items();
+    assert.ok(nestedRows.length > 0);
+    const prevHead = git("rev-parse", "HEAD~1");
+    const linkedRefs = join(tmp, "linked-refs");
+    mkdirSync(linkedRefs);
+    writeFileSync(join(linkedRefs, "topic"), `${prevHead}\n`);
+    rmSync(join(repo, ".git", "refs", "heads", "nested"), { recursive: true, force: true });
+    symlinkSync(linkedRefs, join(repo, ".git", "refs", "heads", "nested"));
+    const afterSymlinkRows = await items();
+    assert.notEqual(afterSymlinkRows[0]?.id, nestedRows[0]?.id, "symlinked intermediate ref dir does not return stale cached commit");
+    assert.equal(afterSymlinkRows[0]?.id, prevHead, "symlinked intermediate ref dir bypasses stale cache");
+    rmSync(join(repo, ".git", "refs", "heads", "nested"), { force: true });
+    git("checkout", "-q", "main");
+  }
   // External files cannot be deleted via fm.delete.
   const extTarget = join(tmp, "external-keep.txt");
   writeFileSync(extTarget, "keep");
@@ -120,25 +161,38 @@ try {
 
   const dir = mkdtempSync(join(tmp, "view-"));
   const entry = join(dir, "entry.ts");
-  writeFileSync(entry, `export * from ${JSON.stringify(join(here, "src", "lib", "hostOpen.ts"))};\nexport * from ${JSON.stringify(join(here, "src", "lib", "workspace.ts"))};\n`);
+  writeFileSync(
+    entry,
+    `export * from ${JSON.stringify(join(here, "src", "lib", "hostOpen.ts"))};\nexport * from ${JSON.stringify(join(here, "src", "lib", "workspace.ts"))};\nexport * from ${JSON.stringify(join(here, "src", "lib", "appearance.ts"))};\n`,
+  );
   await build({ entryPoints: [entry], bundle: true, format: "esm", platform: "node", outfile: join(dir, "host-open.mjs"), logLevel: "silent" });
-  const { readGitHistoryRequest, watchWorkspace } = await import(pathToFileURL(join(dir, "host-open.mjs")).href);
+  const { readGitHistoryRequest, watchWorkspace, watchAppearance } = await import(pathToFileURL(join(dir, "host-open.mjs")).href);
   assert.deepEqual(readGitHistoryRequest(reveals[0].location), { commit: null });
   assert.deepEqual(readGitHistoryRequest(reveals[2].location), { commit: headForAction });
-  // Verify watchWorkspace reacts immediately to workspace:changed and coalesces in-flight polls.
+  // Verify watchWorkspace & watchAppearance discard stale in-flight polls that resolve after a newer push.
   const wsListeners = new Map();
   let getCount = 0;
   let releaseGet;
+  let releaseAppearance;
   const observed = [];
+  const observedAppearance = [];
   const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  globalThis.document = {
+    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} }, lang: "" },
+  };
   globalThis.window = {
     setInterval: () => 1,
     clearInterval: () => {},
+    matchMedia: () => ({ matches: false }),
     pluginBridge: {
       invoke: async (ch) => {
         if (ch === "workspace.get") {
           getCount++;
           return new Promise((resolve) => { releaseGet = resolve; });
+        }
+        if (ch === "app.getAppearance") {
+          return new Promise((resolve) => { releaseAppearance = resolve; });
         }
         return null;
       },
@@ -150,13 +204,36 @@ try {
     assert.equal(getCount, 1);
     wsListeners.get("workspace:changed")?.({ path: "/project-b", projectId: "b", roots: [{ path: "/project-b", primary: true }] });
     assert.deepEqual(observed, ["/project-b"], "workspace:changed pushes immediately without waiting for poll");
-    releaseGet({ path: "/project-b", projectId: "b", roots: [{ path: "/project-b", primary: true }] });
+    // Resolve the stale in-flight poll with Project A — must NOT overwrite Project B!
+    releaseGet({ path: "/project-a", projectId: "a", roots: [{ path: "/project-a", primary: true }] });
     await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(observed, ["/project-b"], "duplicate workspace from settled poll is ignored");
+    assert.deepEqual(observed, ["/project-b"], "stale workspace poll resolving after newer push is discarded");
+    // Lightweight workspace:changed signal while a poll is in flight queues a fresh re-read.
+    wsListeners.get("workspace:changed")?.(null);
+    assert.equal(getCount, 2);
+    const stalePollRelease = releaseGet;
+    wsListeners.get("workspace:changed")?.(null);
+    stalePollRelease({ path: "/project-stale", projectId: "stale", roots: [{ path: "/project-stale", primary: true }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(getCount, 3, "lightweight push during in-flight poll triggers a fresh poll");
+    assert.deepEqual(observed, ["/project-b"], "invalidated in-flight poll result is not applied");
+    releaseGet({ path: "/project-c", projectId: "c", roots: [{ path: "/project-c", primary: true }] });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(observed, ["/project-b", "/project-c"]);
     stopWatch();
+
+    const stopAppearance = watchAppearance((_a, base, locale) => observedAppearance.push(`${base}:${locale}`));
+    wsListeners.get("appearance:changed")?.({ base: "light", locale: "zh-CN" });
+    assert.deepEqual(observedAppearance, ["light:zh"]);
+    releaseAppearance({ base: "dark", locale: "en-US" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(observedAppearance, ["light:zh"], "stale appearance poll resolving after newer push is discarded");
+    stopAppearance();
   } finally {
     if (origWindow === undefined) delete globalThis.window;
     else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
   }
   assert.deepEqual(readGitHistoryRequest("pi-file-manager:git/history?commit=HEAD"), { commit: null }, "only full object ids select a commit");
   for (const path of ["src/history.ts", "/tmp/pi-file-manager:git/history", "pi-file-manager:git/history-old", "C:\\repo\\a.txt"]) {

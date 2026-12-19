@@ -30,7 +30,9 @@ export function workspaceKey(workspace: Workspace | null): string | null {
 export function watchWorkspace(onChange: (workspace: Workspace | null) => void): () => void {
   let last: string | null | undefined;
   let inFlight = false;
+  let queued = false;
   let disposed = false;
+  let version = 0;
 
   const apply = (workspace: Workspace | null) => {
     if (disposed) return;
@@ -40,27 +42,42 @@ export function watchWorkspace(onChange: (workspace: Workspace | null) => void):
     onChange(workspace);
   };
 
-  const tick = async () => {
-    if (inFlight || disposed) return;
+  const tick = async (requeue = false) => {
+    if (disposed) return;
+    if (inFlight) {
+      if (requeue) queued = true;
+      return;
+    }
     inFlight = true;
+    const seq = version;
     try {
-      apply(await getWorkspace());
+      const workspace = await getWorkspace();
+      if (!disposed && seq === version) {
+        apply(workspace);
+      }
     } finally {
       inFlight = false;
+      if (queued && !disposed) {
+        queued = false;
+        void tick(false);
+      }
     }
   };
 
-  void tick();
+  void tick(false);
   const unsubscribe = on("workspace:changed", (payload) => {
+    if (disposed) return;
+    version += 1;
     // Host broadcasts either a full Workspace payload or a lightweight signal;
     // when full workspace fields are present apply directly, otherwise re-read.
     if (payload && typeof payload === "object" && "path" in (payload as Record<string, unknown>)) {
+      queued = false;
       apply(payload as Workspace);
     } else {
-      void tick();
+      void tick(true);
     }
   });
-  const timer = window.setInterval(() => void tick(), POLL_MS);
+  const timer = window.setInterval(() => void tick(false), POLL_MS);
   return () => {
     disposed = true;
     window.clearInterval(timer);
