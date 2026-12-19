@@ -16,11 +16,14 @@ global.pi = {
     ] } : { path: root, name: 'Synthetic PDF project' };
   } },
   plugin: { getDataPath: async () => process.env.PDF_PROFILE_DIR, getSettings: async () => settings, setSettings: async (value) => { settings = value; } },
+  shell: { openExternal: async (url) => { global.openedExternalUrls.push(url); } },
 };
 const plugin = require(path.join(process.env.PDF_PLUGIN_DIR, 'main.js'));
 global.testAppearance = { base: 'dark', locale: 'en' };
 global.blockedPdfRequests = [];
 global.fileLineEvents = [];
+global.openedExternalUrls = [];
+global.markdownReadCalls = [];
 app.whenReady().then(async () => {
   await plugin.onLoad();
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
@@ -39,6 +42,7 @@ app.whenReady().then(async () => {
     }
     if (channel === 'app.getAppearance') return global.testAppearance;
     if (channel === 'workspace.get') return global.pi.workspace.get();
+    if (channel === 'fm.read' && payload?.path) global.markdownReadCalls.push(payload.path);
     if (workbenchTest && (channel.startsWith('fm.git.') || channel === 'fm.write')) {
       global.workbenchCalls.push({ channel, payload });
       // Never start remote Git transport from a renderer test. Local Git reads

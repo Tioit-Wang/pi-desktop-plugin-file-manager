@@ -44,6 +44,17 @@
   The Host already zooms the docked page by `fontScale × windowZoom`, so the
   plugin never multiplies `fontScale` again; a Host without the field keeps the
   current sizes. Fixes #2014.
+- Render Markdown previews with `react-markdown` and GitHub Flavored Markdown.
+  Bare `http(s)://` and `www.` URLs, bare emails, angle-bracket autolinks,
+  reference links and link targets with balanced parentheses open through the
+  existing Host link gate; four-space indented code blocks now render as code.
+  URLs in code stay literal, raw HTML stays text, unsafe schemes stay blocked,
+  and images still use the scoped project reader. Toggling the palette no
+  longer re-reads preview images or re-highlights code blocks.
+- Dock the sidebar on the left or right (persisted as `sidebarPosition`,
+  default left) and move the activity rail into a compact bottom bar aligned
+  with the sidebar side, returning 46px of width to the content. Pointer and
+  arrow-key resizing follow the docked side.
 
 - The editor's find / replace panel and the "Go to line" dialog (Ctrl/Cmd+Alt+G)
   follow the plugin palette: fields, placeholders, carets and buttons stay

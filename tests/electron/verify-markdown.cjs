@@ -52,6 +52,10 @@ function widePng() {
     `![absolute](${path.join(temporary, 'outside.png')})`, '![protected](../.netrc)',
     '![escape](../../outside.png)', `![symlink](../images/${escaped})`,
     '![oversized](../images/large.png)', '![invalid](../images/bad.png)',
+    'Bare link https://example.com/x?y=1&z=2. Reference [Docs][doc]. Named [Parens](https://example.com/docs(v1)).',
+    'Code URL `https://example.com/inline` stays literal. [Unsafe](javascript:alert(1)).',
+    '- [x] Done task\n- [ ] Open task',
+    '[doc]: https://example.com/ref-docs',
   ].join('\n\n');
   await fs.writeFile(path.join(notes, 'guide.md'), markdown);
   await fs.writeFile(path.join(notes, 'other.md'), '# No images in this document\n');
@@ -85,6 +89,42 @@ function widePng() {
       return inner.width > 0 && inner.left >= outer.left && inner.right <= outer.right;
     })), true);
     console.log('PASS production preview decodes relative/encoded Chinese PNGs; eight denied or invalid sources retain placeholders');
+
+    // Theme toggle must not unmount/remount MarkdownImage or re-read image bytes from main.js.
+    const readsBeforeTheme = await application.evaluate(() => global.markdownReadCalls.filter(p => p.endsWith('.png')).length);
+    assert.ok(readsBeforeTheme >= 2, `image reads must be observed before the palette toggle (${readsBeforeTheme})`);
+    await page.getByRole('button', { name: 'Switch to the light palette', exact: true }).click();
+    await page.waitForTimeout(150);
+    const readsAfterTheme = await application.evaluate(() => global.markdownReadCalls.filter(p => p.endsWith('.png')).length);
+    assert.equal(readsAfterTheme, readsBeforeTheme, 'Theme toggle must not re-fetch Markdown images');
+    await page.getByRole('button', { name: 'Switch to the dark palette', exact: true }).click();
+
+    // GFM autolinks, reference links, parens links, keyboard activation, task list, and unsafe links.
+    const bareLink = page.locator('.md-body a.md-link', { hasText: 'https://example.com/x?y=1&z=2' });
+    assert.equal(await bareLink.getAttribute('href'), null);
+    await bareLink.click();
+    const refLink = page.locator('.md-body a.md-link', { hasText: 'Docs' });
+    await refLink.focus();
+    await page.keyboard.press('Enter');
+    const parensLink = page.locator('.md-body a.md-link', { hasText: 'Parens' });
+    await parensLink.click();
+    for (let i = 0; i < 40; i++) {
+      if ((await application.evaluate(() => global.openedExternalUrls.length)) >= 3) break;
+      await page.waitForTimeout(50);
+    }
+    const unsafeLink = page.locator('.md-body a.md-link-unsafe', { hasText: 'Unsafe' });
+    assert.equal(await unsafeLink.getAttribute('href'), null);
+    await unsafeLink.click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.md-body a', { hasText: 'https://example.com/inline' }).count(), 0);
+    assert.equal(await page.locator('.md-body .task-list-item input[type="checkbox"]:disabled').count(), 2);
+    const openedUrls = await application.evaluate(() => global.openedExternalUrls);
+    assert.deepEqual(openedUrls, [
+      'https://example.com/x?y=1&z=2',
+      'https://example.com/ref-docs',
+      'https://example.com/docs(v1)',
+    ]);
+    console.log('PASS GFM autolinks, keyboard activation, theme-toggle stability, task checkboxes and unsafe link blocking verified in Chromium');
 
     await open('notes/other.md');
     await page.getByRole('heading', { name: 'No images in this document' }).waitFor();

@@ -8,7 +8,8 @@ const { _electron } = from(process.env.PDF_PLAYWRIGHT_DIR)('playwright');
 const electron = from(process.env.PDF_ELECTRON_DIR)('electron');
 
 (async () => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'pifm-tree-'));
+  // Canonical temp path: macOS aliases /var to /private/var, which the Git layout guard rejects.
+  const temp = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'pifm-tree-'));
   const project = path.join(temp, 'project');
   const composerDrag = process.env.FM_COMPOSER_DRAG_TEST === '1';
   const dependencies = path.join(project, 'node_modules');
