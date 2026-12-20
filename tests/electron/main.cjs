@@ -13,7 +13,7 @@ global.pi = {
     const second = workbenchTest ? process.env.FM_SECOND_ROOT : undefined;
     return second ? { path: root, name: 'Workbench fixture', projectId: 'workbench-fixture', roots: [
       { path: root, name: 'Workbench fixture', primary: true }, { path: second, name: 'second-folder' },
-    ] } : { path: root, name: 'Synthetic PDF project' };
+    ] } : { path: root, name: workbenchTest ? 'Component library' : 'Synthetic PDF project' };
   } },
   plugin: { getDataPath: async () => process.env.PDF_PROFILE_DIR, getSettings: async () => settings, setSettings: async (value) => { settings = value; } },
   shell: { openExternal: async (url) => { global.openedExternalUrls.push(url); } },

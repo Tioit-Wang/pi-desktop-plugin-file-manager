@@ -179,6 +179,7 @@ export type HelloResponse = {
 
 export type ListResponse = {
   ok: true;
+  nextCursor?: string | null;
   path: string;
   entries: FileEntry[];
   truncated: boolean;

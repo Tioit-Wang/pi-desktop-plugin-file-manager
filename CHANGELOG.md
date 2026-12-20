@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Browse large directories, search results, Git changes and local branches without fixed result-count cutoffs. Large lists render only the visible window and nearby rows.
+- Explore the local branch graph and older commits, filter all eligible files in a commit, and read long text patches in pages without reloading the file list.
+
 ## 0.13.0
 
 - Show lightweight skeletons shaped for the directory tree, document, diff, page or table being loaded. Keep existing content during background refresh. Respect reduced motion and distinguish loading from empty and error states.

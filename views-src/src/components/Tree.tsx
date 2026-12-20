@@ -6,6 +6,7 @@ import { formatSize } from "../lib/format";
 import type { T } from "../i18n";
 import { gitColor, gitGlyph, gitTitle } from "../lib/git";
 import { canMoveTo, movableEntry } from "../lib/tree-move";
+import { WindowList, type ListNavigation } from "./WindowList";
 
 const DRAG_TYPE = "application/x-pi-file-manager-tree-move";
 const dropOutline = { outline: "2px solid var(--accent)", outlineOffset: -2 };
@@ -79,7 +80,7 @@ function buildRows(
   for (const entry of entries) {
     rows.push({ kind: "entry", path: entry.path, depth, entry });
     if (entry.isDirectory && expanded.has(entry.path)) {
-      rows.push(...buildRows(entry.path, depth + 1, directories, expanded, showIgnored, t, filter));
+      for (const child of buildRows(entry.path, depth + 1, directories, expanded, showIgnored, t, filter)) rows.push(child);
     }
   }
   return rows;
@@ -100,6 +101,7 @@ export function Tree({
   onContextMenu,
 }: Props) {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const navigation = useRef<ListNavigation | null>(null);
   const needle = filter.trim().toLowerCase();
   const rows = useMemo(
     () => buildRows("", 0, directories, expanded, showIgnored, t, needle),
@@ -126,18 +128,20 @@ export function Tree({
   };
 
   // 选中项滚入视野——搜索跳转之后需要它。
+  const selectedIndex = selected ? rows.findIndex(row => row.path === selected) : -1;
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || selectedIndex < 0) return;
+    navigation.current?.reveal(selectedIndex, false);
     listRef.current
       ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(selected)}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [selected, rows]);
+  }, [selected, selectedIndex]);
 
   const focusRow = (index: number) => {
     const clamped = Math.max(0, Math.min(index, rows.length - 1));
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-row-index="${clamped}"]`)
-      ?.focus();
+    const button = listRef.current?.querySelector<HTMLElement>(`[data-row-index="${clamped}"]`);
+    if (button) button.focus();
+    else navigation.current?.reveal(clamped, true);
   };
 
   const activate = (row: Row) => {
@@ -221,7 +225,7 @@ export function Tree({
         onContextMenu(event, null);
       }}
     >
-      {rows.map((row, index) => {
+      <WindowList items={rows} height={27} navigation={navigation} className="fm-tree-window">{(row, index) => {
         if (row.kind === "note") {
           if (!row.error && row.text === t('loading')) return <div key={`loading:${row.path}`} style={{ paddingLeft: row.depth * 14 }}><Skeleton kind="list" compact={row.depth > 0} label={t('loading')} /></div>;
           return (
@@ -363,7 +367,7 @@ export function Tree({
             )}
           </button>
         );
-      })}
+      }}</WindowList>
       {activeDrag && canMoveTo(activeDrag.entry, null) ? (
         <div data-root-drop="" className="sticky bottom-0 rounded border border-dashed px-2 py-1 text-center text-xs"
           style={{ background: "var(--surface)", borderColor: "var(--border-strong)", ...(highlight === "" ? dropOutline : {}) }}>
