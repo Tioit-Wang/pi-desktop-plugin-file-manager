@@ -23,19 +23,28 @@ export async function getWorkspace(): Promise<Workspace | null | undefined> {
 }
 
 /** 项目组的身份：组 id / 主根路径 + 全部 root 路径。 */
-export function workspaceKey(workspace: Workspace | null): string | null {
+export function projectGroupKey(workspace: Workspace | null): string | null {
   if (!workspace) return null;
   const roots = normalizeRoots(workspace).map((root) => root.path);
-  return [projectKeyOf(workspace), ...roots, workspace.remote?.path ?? "",
-    workspace.sessionDirectory?.sessionId, workspace.sessionDirectory?.path].join("\u0000");
+  return [projectKeyOf(workspace), workspace.path, ...roots, workspace.remote?.path ?? ""].join("\u0000");
 }
 
-export function watchWorkspace(onChange: (workspace: Workspace | null) => void): () => void {
+export function sessionKey(workspace: Workspace | null): string | null {
+  const directory = workspace?.sessionDirectory;
+  return workspace && directory ? JSON.stringify([workspace.path, projectKeyOf(workspace), directory.sessionId, directory.path]) : null;
+}
+
+export function workspaceKey(workspace: Workspace | null): string | null {
+  return workspace ? JSON.stringify([projectGroupKey(workspace), sessionKey(workspace)]) : null;
+}
+
+export function watchWorkspace(onChange: (workspace: Workspace | null) => void) {
   let last: string | null | undefined;
   let inFlight = false;
   let queued = false;
   let disposed = false;
   let version = 0;
+  let afterRefresh: ((workspace: Workspace | null) => void) | undefined;
 
   const apply = (workspace: Workspace | null) => {
     if (disposed) return;
@@ -57,6 +66,9 @@ export function watchWorkspace(onChange: (workspace: Workspace | null) => void):
       const workspace = await getWorkspace();
       if (!disposed && seq === version && workspace !== undefined) {
         apply(workspace);
+        const callback = afterRefresh;
+        afterRefresh = undefined;
+        callback?.(workspace);
       }
     } finally {
       inFlight = false;
@@ -76,10 +88,14 @@ export function watchWorkspace(onChange: (workspace: Workspace | null) => void):
   const unsubscribe = on("workspace:changed", refresh);
   const stopSession = on("session:activated", refresh);
   const timer = window.setInterval(() => void tick(false), POLL_MS);
-  return () => {
+  const stop = () => {
     disposed = true;
     window.clearInterval(timer);
     unsubscribe();
     stopSession();
   };
+  return Object.assign(stop, { beforeOpen(callback: (workspace: Workspace | null) => void) {
+    afterRefresh = callback;
+    refresh();
+  } });
 }

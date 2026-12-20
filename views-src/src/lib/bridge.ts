@@ -23,10 +23,10 @@ declare global {
 
 export const hasBridge = (): boolean => typeof window.pluginBridge?.invoke === "function";
 
-let sessionDirectory: SessionDirectory | undefined;
+let scope: { sessionDirectory: SessionDirectory } | { expectedRoot: string } | undefined;
 
-export function bindSessionDirectory(directory?: SessionDirectory) {
-  sessionDirectory = directory;
+export function bindDirectory(directory?: SessionDirectory | string) {
+  scope = typeof directory === 'string' ? { expectedRoot: directory } : directory ? { sessionDirectory: directory } : undefined;
 }
 
 export async function invoke<T>(channel: string, payload?: unknown): Promise<T> {
@@ -36,9 +36,10 @@ export async function invoke<T>(channel: string, payload?: unknown): Promise<T> 
       code: "NO_BRIDGE",
     });
   }
-  const scoped = sessionDirectory && channel.startsWith("fm.") &&
+  const scoped = scope && channel.startsWith("fm.") &&
+    (!channel.startsWith('fm.git.') || 'sessionDirectory' in scope) &&
     !["fm.workspace", "fm.hello", "fm.prefs.get", "fm.prefs.set", "fm.link.open"].includes(channel);
-  const input = scoped ? { ...(typeof payload === "object" ? payload : {}), sessionDirectory } : payload ?? {};
+  const input = scoped ? { ...scope, ...(typeof payload === "object" ? payload : {}) } : payload ?? {};
   return (await bridge.invoke(channel, input)) as T;
 }
 

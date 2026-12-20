@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
+- Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Unsaved session edits stay in the open panel when switching chats; return to the original chat to save them. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
 - Right-click document and Git tabs to manage open views, save a background draft or copy its path or commit ID. Bulk close checks affected drafts before closing any tabs.
 - Drag document tabs or tree rows into folders, hover to expand a destination, or use Cut and Paste here. Folder menus also support expanding, collapsing and refreshing the selected folder.
 - Browse large directories, search results, Git changes and local branches without fixed result-count cutoffs. Large lists render only the visible window and nearby rows.

@@ -42,7 +42,7 @@
 
 const fs = require("node:fs/promises");
 const { AsyncLocalStorage } = require("node:async_hooks");
-const sessionRoot = new AsyncLocalStorage();
+const requestRoot = new AsyncLocalStorage();
 const zlib = require("node:zlib");
 const path = require("node:path");
 const { isRemoteWorkspace, invokeRemote } = require("./remote-workspace.js");
@@ -251,7 +251,7 @@ async function exists(target) {
  * projectGroup()：两者刻意分开，免得视图把「基点」当成「组的身份」来记忆。
  */
 async function currentRoot() {
-  const directory = sessionRoot.getStore();
+  const directory = requestRoot.getStore();
   if (directory) return directory;
   const workspace = await pi.workspace.get();
   if (!workspace?.path) return null;
@@ -267,7 +267,13 @@ async function currentRoot() {
 async function projectGroup(workspace) {
   const project = workspace?.path ? rootPayload(workspace, primaryRootOf(rootsOf(workspace))) : null;
   if (isRemoteWorkspace(workspace) || !pi.session?.getActiveDirectory) return project;
-  const directory = await pi.session.getActiveDirectory();
+  let directory;
+  try {
+    directory = await pi.session.getActiveDirectory();
+  } catch (error) {
+    console.warn('Session directory unavailable:', /^[A-Z_]{1,32}$/.test(error?.code) ? error.code : 'INTERNAL');
+    return project;
+  }
   if (!directory?.sessionId || typeof directory.path !== "string" || !path.isAbsolute(directory.path)) return project;
   const sessionDirectory = { sessionId: directory.sessionId, path: directory.path };
   if (!directory.projectPath) return { path: directory.path, name: path.basename(directory.path), sessionDirectory };
@@ -433,10 +439,10 @@ async function resolveTarget(payload, mode) {
  * 项目外路径，那条路仍归 resolveExternal 管。
  */
 async function resolveGroupAbsolute(rawPath, mode) {
-  const directory = sessionRoot.getStore();
+  const directory = requestRoot.getStore();
   if (directory) {
     const abs = path.resolve(rawPath);
-    if (!isInside(directory.path, abs)) throw fail("ESCAPE", "path escapes the session directory");
+    if (!isInside(directory.path, abs)) throw fail("ESCAPE", "path escapes the selected directory");
     return resolveInsideRoot(relativeToRoot(directory.path, abs), { mode });
   }
   const workspace = await pi.workspace.get();
@@ -1101,7 +1107,7 @@ function invalidateGitSnapshots() {
 }
 
 async function gitSnapshotFor(rootPath) {
-  if (sessionRoot.getStore()) return null;
+  if (requestRoot.getStore()?.session) return null;
   const cached = gitCache.get(rootPath);
   if (cached?.pending) return cached.pending;
   if (cached && Date.now() - cached.at < GIT_SNAPSHOT_TTL_MS) return cached.snapshot;
@@ -3945,7 +3951,15 @@ function sanitizePrefs(partial) {
   return next;
 }
 
-async function handlePrefsSet(payload) {
+let settingsQueue = Promise.resolve();
+
+function handlePrefsSet(payload) {
+  const result = settingsQueue.then(() => persistPrefs(payload));
+  settingsQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function persistPrefs(payload) {
   const partial = payload?.partial;
   // 只有动了 root 记忆才需要知道当前项目是谁（并顺手丢掉按相对路径缓存的
   // 搜索会话与 SQLite 句柄——两个 root 下的同名相对路径不是同一个文件）。
@@ -3956,11 +3970,16 @@ async function handlePrefsSet(payload) {
   if (touchesRoots) {
     const workspace = await pi.workspace.get().catch(() => null);
     workspacePath = workspace?.path ?? null;
+    if (payload.workspacePath !== undefined && payload.workspacePath !== workspacePath) {
+      throw fail('WORKSPACE_CHANGED', 'The workspace changed before the folder selection was saved.');
+    }
     key = workspacePath ? projectKeyOf(workspace) : null;
     if (key) previous = (prefs.projectRoots ?? {})[key];
   }
 
-  prefs = sanitizePrefs(partial);
+  const next = sanitizePrefs(partial);
+  await pi.plugin.setSettings({ fmPrefs: next });
+  prefs = next;
 
   const rootSwitched = Boolean(key && (prefs.projectRoots ?? {})[key] !== previous);
   if (rootSwitched) {
@@ -3968,7 +3987,6 @@ async function handlePrefsSet(payload) {
     invalidateGitSnapshots();
   }
 
-  await pi.plugin.setSettings({ fmPrefs: prefs });
   if (rootSwitched) notifyHistoryContextCard(workspacePath);
   return { ok: true, prefs };
 }
@@ -4025,7 +4043,6 @@ async function handleLinkOpen(payload) {
 // ── 通道路由 ────────────────────────────────────────────────────────────────
 
 const CHANNELS = {
-  "fm.prefs.set": handlePrefsSet,
   "fm.list": handleList,
   "fm.read": handleRead,
   "fm.write": handleWrite,
@@ -4057,6 +4074,7 @@ const CHANNELS = {
 
 async function onPanelInvoke(channel, payload) {
   try {
+    if (channel === 'fm.prefs.set') return await handlePrefsSet(payload);
     const workspace = await pi.workspace.get();
     if (channel === "fm.hello" || channel === "fm.prefs.get") return await handleHello(workspace);
     if (channel === "fm.workspace") return { ok: true, root: await projectGroup(workspace) };
@@ -4072,16 +4090,21 @@ async function onPanelInvoke(channel, payload) {
         throw fail("WORKSPACE_CHANGED", "The active session directory changed.");
       }
       if (channel.startsWith("fm.git.")) throw staleGit();
-      return await sessionRoot.run({ path: directory.path, name: path.basename(directory.path) }, () => handler(payload));
-    }
-    if (channel === 'fm.write' && payload?.expectedRoot && (!workspace || !samePath(selectedRootOf(workspace)?.path ?? '', payload.expectedRoot))) {
-      throw fail('WORKSPACE_CHANGED', 'The selected folder changed before this document could be saved.');
+      return await requestRoot.run({ path: directory.path, name: path.basename(directory.path), session: true }, () => handler(payload));
     }
     if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }
-    if (isRemoteWorkspace(workspace) && !["fm.prefs.set", "fm.link.open"].includes(channel)) {
+    if (isRemoteWorkspace(workspace) && channel !== "fm.link.open") {
       return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied });
+    }
+    if (payload?.expectedRoot !== undefined) {
+      const selected = workspace?.path && selectedRootOf(workspace);
+      if (!selected || typeof payload.expectedRoot !== 'string' || !samePath(selected.path, payload.expectedRoot)) {
+        if (channel.startsWith('fm.git.')) throw staleGit();
+        throw fail('WORKSPACE_CHANGED', 'The selected folder changed.');
+      }
+      return await requestRoot.run(rootPayload(workspace, selected), () => handler(payload));
     }
     return await handler(payload ?? {});
   } catch (error) {

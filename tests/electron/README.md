@@ -76,17 +76,24 @@ the plugin as described below. Set `PI_DESKTOP_DIR` to that checkout and run
 plugin root. `PI_DESKTOP_HOST_BIN` and `PDF_PLAYWRIGHT_DIR` can select existing
 builds. The test installs the package through host-core in a disposable profile,
 seeds local chat messages, clicks file links, checks the menu, temporary chat,
-highlight, popup expiry and draft guard, and never starts a model request.
+highlight, popup expiry and draft guard. It switches chats with an unsaved
+session file, opens a same-name file in the other chat, then returns and checks
+the saved bytes in both directories. It never starts a model request.
 Set `PDF_EVIDENCE_DIR` to retain panel PNGs and window screenshots. Electron
 captures the shell and the native plugin view separately; the test places the
 unmodified view pixels at the actual child bounds in the window capture.
+
+Run `node tests/electron/verify-session-routing.cjs` to hold a folder preference
+reply while opening a session file, then open a relative project link. The
+header, file tree and editor must all refer to the primary project folder.
 
 ## Session context history
 
 After building `views/`, run `npm run verify:history-location` from
 `tests/electron`. The isolated Electron harness checks that a host location
 opens Source Control → History, optionally selects a commit, and can reopen
-History on successive requests. Plain file locations must still open documents.
+History on successive requests, including from the session folder. Plain file
+locations must still open documents.
 The same Electron and Playwright overrides as the PDF checks below apply.
 
 ## Markdown images

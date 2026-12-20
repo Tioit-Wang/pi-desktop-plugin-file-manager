@@ -88,18 +88,22 @@ const openLink = async (name, expected) => {
 try {
   await Promise.all([home, project, data].map(path => mkdir(path)));
   await host.start();
-  let plain, bound;
+  let plain, bound, sibling, script, otherScript;
   try {
     await host.call('settings.set', { language: 'zh-CN', locale: 'zh-CN', theme: 'light', developerMode: true });
     await host.call('plugins.installFromPackage', { path: pkg, enable: true,
       grantedPermissions: ['ui.view', 'ui.contextCards', 'fs.read', 'shell.openExternal'] });
     plain = (await host.call('session.create', { title: '临时数据检查' })).session;
     await host.call('workspace.set', { path: project });
+    sibling = (await host.call('session.create', { title: '退款检查', projectPath: project })).session;
+    otherScript = await scratchFile(sibling, 'preview.py', 'refund = 42\n');
+    await append(sibling, 'assistant', `退款样例：[preview.py](<${otherScript}>)`);
     bound = (await host.call('session.create', { title: '整理订单报表', projectPath: project })).session;
     await writeFile(join(project, 'report.py'), 'from decimal import Decimal\n\n\ndef order_total(orders):\n    return sum(Decimal(order["amount"]) for order in orders)\n');
     await writeFile(join(project, 'README.md'), '# Atlas\n');
     await mkdir(join(project, 'tests'));
-    const script = await scratchFile(bound, 'preview.py', 'from report import order_total\n\nsample = [{"amount": "128.00"}, {"amount": "42.50"}]\nprint(order_total(sample))\n');
+    await scratchFile(bound, 'notes.txt', 'original notes\n');
+    script = await scratchFile(bound, 'preview.py', 'from report import order_total\n\nsample = [{"amount": "128.00"}, {"amount": "42.50"}]\nprint(order_total(sample))\n');
     const standalone = await scratchFile(plain, 'validate.py', 'from pathlib import Path\n\nrows = Path("orders.csv").read_text().splitlines()\nprint(f"{len(rows) - 1} orders")\n');
     await scratchFile(plain, 'orders.csv', 'order,amount\nA01,128.00\n');
     await append(bound, 'user', '更新订单汇总逻辑，再写一个临时脚本检查结果。');
@@ -165,6 +169,33 @@ try {
   await plugin.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
   await plugin.locator('[role=treeitem][data-path="preview.py"]').waitFor();
   assert.match(await readFile(join(project, 'report.py'), 'utf8'), /draft/);
+  await plugin.locator('[role=treeitem][data-path="notes.txt"]').click();
+  await plugin.locator('.cm-content').filter({ hasText: 'original notes' }).click();
+  await plugin.keyboard.insertText('backgroundDraft');
+  await plugin.locator('.fm-dirty-dot').waitFor();
+  await openLink('preview.py', 'sample =');
+  await plugin.locator('.cm-content').click();
+  await plugin.keyboard.insertText('draftCheck');
+  await plugin.locator('.fm-dirty-dot').nth(1).waitFor();
+  await shell.evaluate(id => window.__PI_DESKTOP__.selectSession(id), sibling.id);
+  await shell.getByText('退款样例：', { exact: false }).first().waitFor();
+  await openLink('preview.py', 'refund =');
+  assert.equal(await plugin.getByRole('dialog').count(), 0);
+  assert.doesNotMatch(await plugin.locator('.cm-content').innerText(), /draftCheck/);
+  assert.doesNotMatch(await readFile(script, 'utf8'), /draftCheck/);
+  await capture('05-sibling');
+  await shell.evaluate(id => window.__PI_DESKTOP__.selectSession(id), bound.id);
+  await waitForPanel('.cm-content', 'draftCheck');
+  assert.equal(await plugin.locator('.fm-dirty-dot').count(), 2);
+  await capture('06-restored-draft');
+  await plugin.getByRole('button', { name: '保存', exact: true }).click();
+  await plugin.locator('.fm-dirty-dot').nth(1).waitFor({ state: 'detached' });
+  await plugin.locator('[role=treeitem][data-path="notes.txt"]').click();
+  await plugin.locator('.cm-content').filter({ hasText: 'backgroundDraft' }).waitFor();
+  await plugin.getByRole('button', { name: '保存', exact: true }).click();
+  await plugin.locator('.fm-dirty-dot').waitFor({ state: 'detached' });
+  assert.match(await readFile(script, 'utf8'), /draftCheck/);
+  assert.equal(await readFile(otherScript, 'utf8'), 'refund = 42\n');
   await openLink('report.py', 'def order_total');
   await shell.evaluate(id => window.__PI_DESKTOP__.selectSession(id), plain.id);
   await waitForPanel('.fm-rootchip[data-static=true]', '会话目录');
