@@ -1,5 +1,27 @@
 # PDF 桌面回归检查
 
+## Large repositories
+
+Run `node tests/electron/verify-scale.cjs` from the repository root after
+building the production view. It creates a throwaway Git repository with 108
+local branches, a merge, an unmerged tip, 3,600 files in one commit, 2,100
+untracked files and 6,600 search matches. The test opens the last file using
+the keyboard and mouse, switches graph scope, follows history across pages,
+pages through a patch and deliberately delays a competing selection. The
+Electron fixture blocks HTTP requests. `PDF_EVIDENCE_DIR` saves screenshots
+and `samples.json`; the first iteration is warm-up. Point `PDF_PLUGIN_DIR`
+at an unchanged checkout of `ffabf50` and pass `--baseline` for comparison.
+
+For installed-package coverage on macOS, build PI-Desktop and its Rust host,
+prepare `dist/runtime`, then use the official `pi-plugin check` and `pi-plugin
+pack` commands. Run the same test with `--installed`, `PI_DESKTOP_DIR` set
+to the built Desktop checkout, `PI_DESKTOP_HOST_BIN` to its host executable,
+and `FM_PACKAGE` to the generated `.piplug`. It installs through the Host in
+a temporary profile, opens the work panel from the launcher, inspects the
+unmerged tip and filters the complete 3,600-file list to open the last patch.
+Use `PDF_ELECTRON_DIR` and `PDF_PLAYWRIGHT_DIR` as described below to reuse
+compatible local QA dependencies. No model or remote Git account is needed.
+
 ## Loading states
 
 `npm run verify:loading` deliberately holds individual bridge responses in a temporary profile. It checks localized tree/document skeletons, real CSS animations and reduced-motion fallback, recovery from failures, and retained data during manual and filesystem refreshes. Optional `PDF_EVIDENCE_DIR` saves the loading screenshots.

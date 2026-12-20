@@ -118,12 +118,36 @@ The view can still reference a visible file while tree moves are unavailable,
 for example under `node_modules` or while saving an editor tab.
 See [PI-Desktop #2579](https://github.com/vastsa/PI-Desktop/issues/2579).
 
+## Large workspaces and Git history
+
+Open **Source Control → History** or **Branches → Branch graph**. The graph
+follows local branch tips in topological order. Choose the current branch to
+restrict it to HEAD's ancestry. The double ring marks HEAD, hollow nodes are
+merges, and branch labels identify tips. Hover for the full ref list and SHA.
+Scrolling near the end loads older commits; the button also works by keyboard.
+If a branch moves during pagination, refresh instead of mixing histories.
+This view never checks out a branch, contacts a remote or changes the index.
+
+Opening a commit compares it with its first parent. The first file page and
+patch appear together; remaining file names load automatically and can be
+filtered by path. Selecting a file fetches only its patch. Long text patches
+page in the view. On narrow panels the file list sits above the patch.
+
+The Explorer reads sorted directory snapshots in batches of 512. Search
+resumes until its traversal is complete. Large lists mount only a window
+around the viewport. SSH still shows only entries supplied by the read-only
+Host gateway. Path protection, command timeouts, the byte budget on buffered
+Git commands, the 96 KiB per-blob history preview budget and index-write
+safeguards remain in effect. A protected or unsupported file is not a cutoff
+for subsequent files. See [desktop checks](tests/electron/README.md) for the
+large-repository fixture.
+
 ## Session context card
 
 On PI-Desktop hosts with session context cards (`ui.contextCards`, 0.24.0-beta.7
 or later), the card lists the latest commits of the selected session's branch.
-The rows come from the same `fm.git.history` read as the History page, so the
-same root, repository-layout and branch checks apply: a folder without Git, a
+The card uses the current-branch mode of `fm.git.history`, not the all-local
+graph. The same root and layout checks apply: a folder without Git, a
 linked worktree, a detached HEAD or a failed read leaves the group out.
 
 **All** opens Source Control → History in this view; a row also opens its commit.

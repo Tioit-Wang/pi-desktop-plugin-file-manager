@@ -27,6 +27,7 @@ import { ActivityRail, ContentBar, Segmented, StatusBar, createCaretStore, nextT
 import { GitSync } from "./components/GitSync";
 import { GitIcon, GitIconPath } from "./components/GitIcons";
 import { GitCommitDetail } from "./components/GitHistory";
+import { WindowList } from "./components/WindowList";
 import { GitPreview } from "./components/GitPreview";
 import { EditorPane } from "./components/EditorPane";
 import { ConfirmDialog, PromptDialog } from "./components/Dialogs";
@@ -38,7 +39,7 @@ import { scopeFor, useGitWorkspace, type GitScope } from "./lib/gitWorkspace";
 import { reviewKey, useReviewTabs, type ReviewTab } from "./lib/reviewTabs";
 import { useSidebarSize } from "./lib/sidebarSize";
 
-type SearchState = { hits: SearchHit[]; running: boolean; done: boolean };
+type SearchState = { hits: SearchHit[]; running: boolean; done: boolean; failed?: boolean };
 
 type Guard = { body: string; paths: string[] } | null;
 type Prompt =
@@ -59,7 +60,7 @@ function ancestorPaths(relPath: string): string[] {
   return parents;
 }
 
-const SEARCH_PAGE = 60;
+const SEARCH_PAGE = 200;
 
 
 export default function App() {
@@ -434,20 +435,28 @@ export default function App() {
 
       if (!existing?.entries) setDir({ loading: true });
       try {
-        const response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path });
-        if (!current()) return revision === revisionRef.current && response.ok ? response.entries : undefined;
-        if (!response.ok) {
-          setDir({ error: failureMessage(response, t) });
-          return;
-        }
-        setDir({ entries: response.entries });
+        const entries: FileEntry[] = [];
+        let cursor: string | null = null;
+        let response: ListResponse | Failure;
+        do {
+          response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path, paged: true, cursor });
+          if (!current()) return;
+          if (!response.ok) {
+            setDir({ error: failureMessage(response, t) });
+            return;
+          }
+          for (const entry of response.entries) entries.push(entry);
+          cursor = response.nextCursor ?? null;
+          if (cursor && !existing?.entries && entries.length === response.entries.length) setDir({ entries: entries.slice(), loading: true });
+        } while (cursor);
+        setDir({ entries });
         // 「项目里有没有忽略规则」只有根目录那次列表能回答，用来提示用户
         // 树里为什么少了一些条目（工具栏的眼睛按钮可以切回显示）。
         if (path === "") setIgnoreActive(response.ignoreActive);
         // 概览是整个工作区的（与列的是哪个目录无关），所以任何一次列表刷新都拿
         // 最新的一份回来；徽标已经随每条 entry 一起进来了。
         setGitSummary(response.git ?? null);
-        return response.entries;
+        return entries;
       } catch (cause) {
         if (!current()) return;
         setDir({ error: String((cause as Error).message) });
@@ -897,7 +906,7 @@ export default function App() {
     setSearch({ hits: [], running: true, done: false });
 
     let cursor: string | null = null;
-    for (let round = 0; round < 60; round += 1) {
+    while (token === searchTokenRef.current) {
       let response: SearchResponse | Failure;
       try {
         response = await invoke<SearchResponse>(channels.search, {
@@ -907,12 +916,12 @@ export default function App() {
         });
       } catch {
         if (token !== searchTokenRef.current) return;
-        setSearch({ hits: [], running: false, done: true });
+        setSearch(prev => ({ ...prev, running: false, done: true, failed: true }));
         return;
       }
       if (token !== searchTokenRef.current) return;
-      if (!response.ok) {
-        setSearch({ hits: [], running: false, done: true });
+      if (!response.ok || (!response.done && !response.nextCursor)) {
+        setSearch(prev => ({ ...prev, running: false, done: true, failed: true }));
         return;
       }
       cursor = response.nextCursor;
@@ -924,7 +933,6 @@ export default function App() {
       }));
       if (response.done) return;
     }
-    setSearch((prev) => ({ ...prev, running: false, done: true }));
   }, []);
 
   useEffect(() => {
@@ -936,7 +944,7 @@ export default function App() {
     searchTokenRef.current++;
     setSearch({ hits: [], running: true, done: false });
     const timer = window.setTimeout(() => void runSearch(query), 220);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); searchTokenRef.current++; };
   }, [query, runSearch]);
 
   const sidebarPosition = prefs.sidebarPosition === "right" ? "right" : "left";
@@ -1506,20 +1514,17 @@ export default function App() {
                   {searchActive ? (
                     <div className="fm-search-results" role="group" aria-label={t("search")}>
                       {search.running && !search.hits.length && <Skeleton kind="list" label={t('searchScanning')} />}
-                      {!search.hits.length && !search.running ? <p className="fm-side-hint">{t("searchEmpty")}</p> : null}
-                      {search.hits.map((hit) => (
-                        <button
-                          key={hit.path}
-                          type="button"
-                          title={hit.path}
-                          className="fm-search-hit"
-                          onClick={() => void openHit(hit)}
-                        >
-                          <FileIcon name={hit.name} isDirectory={hit.isDirectory} size={13} />
-                          <span className="fm-search-hit-name">{hit.name}</span>
-                          <span className="fm-search-hit-dir" dir="rtl">{parentOf(hit.path)}</span>
-                        </button>
-                      ))}
+                      {search.failed ? <button type="button" className="fm-tbtn" onClick={() => void runSearch(query)}>{t("retry")}</button> :
+                        !search.hits.length && !search.running ? <p className="fm-side-hint">{t("searchEmpty")}</p> : null}
+                      <WindowList items={search.hits} height={26}>{hit => (
+                        <li key={hit.path}>
+                          <button type="button" title={hit.path} className="fm-search-hit" onClick={() => void openHit(hit)}>
+                            <FileIcon name={hit.name} isDirectory={hit.isDirectory} size={13} />
+                            <span className="fm-search-hit-name">{hit.name}</span>
+                            <span className="fm-search-hit-dir" dir="rtl">{parentOf(hit.path)}</span>
+                          </button>
+                        </li>
+                      )}</WindowList>
                     </div>
                   ) : null}
                 </div>
@@ -1648,7 +1653,7 @@ export default function App() {
             <div className="fm-views" id="fm-file-view" role={options.length > 1 ? "tabpanel" : undefined}
               aria-labelledby={options.length > 1 ? segmentId("fm-file-view", viewMode) : undefined}>
               {repoContext && activeCommit && <div className="fm-view">
-                <GitCommitDetail oid={activeCommit.oid} locale={hostLocale} {...repoContext} />
+                <GitCommitDetail oid={activeCommit.oid} graph={activeCommit.graph} locale={hostLocale} {...repoContext} />
               </div>}
               {repoContext && activeDiff && <div className="fm-view">
                 <GitPreview key={reviewKey(activeDiff)} path={activeDiff.path} context={repoContext} panel={activeDiff.panel}

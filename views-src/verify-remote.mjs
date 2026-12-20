@@ -19,6 +19,7 @@ globalThis.pi = {
   fs: {
     list: async (path, options) => {
       requests.push({ operation: "list", path, options });
+      if (path === "bulk") return Array.from({ length: 3002 }, (_, index) => ({ name: index === 3000 ? ".netrc" : `item-${index}` }));
       return path === "" ? [
         { name: ".env", path: ".env", isDirectory: false, size: 12, mtimeMs: 1234 },
         { name: "server.pem", path: "server.pem", isDirectory: false, size: 40, mtimeMs: 1234 },
@@ -50,6 +51,10 @@ try {
   const nested = await plugin.onPanelInvoke("fm.list", { path: "src", workspacePath: remote.path });
   // 凭据类条目与本地列目录一样连名字都不出现（Host 只跳过 .git / node_modules 这类目录）。
   assert.deepEqual(nested.entries.map(entry => entry.name), ["a.md"]);
+  const bulk = await plugin.onPanelInvoke("fm.list", { path: "bulk", paged: true, workspacePath: remote.path });
+  assert.equal(bulk.entries.length, 3001);
+  assert.equal(bulk.entries.at(-1).name, "item-3001");
+  assert.equal(bulk.truncated, false);
   const text = await plugin.onPanelInvoke("fm.read", { path: "src/a.md", workspacePath: remote.path });
   assert.equal(text.text, "REMOTE CONTENT\n"); assert.equal(text.readOnly, true); assert.equal(text.mtimeMs, 1234);
   const image = await plugin.onPanelInvoke("fm.read", { path: "image.png", workspacePath: remote.path });

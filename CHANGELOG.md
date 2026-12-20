@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
+- Browse large directories, search results, Git changes and local branches without fixed result-count cutoffs. Large lists render only the visible window and nearby rows.
+- Explore the local branch graph and older commits, filter all eligible files in a commit, and read long text patches in pages without reloading the file list.
 
 ## 0.13.0
 
