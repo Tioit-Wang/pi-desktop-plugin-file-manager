@@ -14,6 +14,12 @@
 
 import type { ViewerMode } from "./viewers";
 
+export function selectionAfterClose(keys: string[], active: string | null, closing: ReadonlySet<string>) {
+  if (active === null || !closing.has(active)) return active;
+  const index = keys.indexOf(active);
+  return keys.slice(index + 1).find(key => !closing.has(key)) ?? keys.slice(0, index).reverse().find(key => !closing.has(key)) ?? null;
+}
+
 /** 内容区一次只显示其中一种。 */
 export type ContentKind =
   | "editor"

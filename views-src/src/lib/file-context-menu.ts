@@ -30,6 +30,10 @@ export function withBuiltInBrowserEntry<T extends FileContextMenuTarget>(
 }
 
 export type FileContextMenuLabels = {
+  open: string;
+  toggleFolder: string;
+  cut: string;
+  pasteHere: string;
   newFile: string;
   newFolder: string;
   rename: string;
@@ -45,9 +49,14 @@ export type FileContextMenuLabels = {
 
 export type FileContextMenuOptions<T extends FileContextMenuTarget> = {
   readOnly?: boolean;
+  writable: boolean;
+  canPaste: boolean;
   target: T | null;
   labels: FileContextMenuLabels;
   openWithEntries: MenuEntry[];
+  onOpen: (target: T) => void;
+  onCut: (target: T) => void;
+  onPaste: () => void;
   onNewFile: (parent: string) => void;
   onNewFolder: (parent: string) => void;
   onRename: (target: T) => void;
@@ -64,39 +73,44 @@ export function buildFileContextMenuEntries<T extends FileContextMenuTarget>(
   options: FileContextMenuOptions<T>,
 ): MenuEntry[] {
   const { target, labels, readOnly, openWithEntries } = options;
+  const writable = !readOnly && options.writable;
   const sections: MenuEntry[][] = [];
-  if (!readOnly && (!target || target.isDirectory)) {
+  if (target) {
+    const open: MenuEntry[] = [{ kind: 'item', label: target.isDirectory ? labels.toggleFolder : labels.open,
+      onPick: () => options.onOpen(target) }];
+    if (!readOnly && openWithEntries.some(entry => entry.kind !== 'separator' && !entry.disabled)) {
+      open.push({ kind: 'submenu', id: 'openWith', label: labels.openWithSubmenu, items: openWithEntries });
+    }
+    if (!readOnly && !target.isDirectory) {
+      open.push({ kind: 'item', label: labels.revealInFolder, onPick: () => options.onRevealInFolder(target) });
+      if (target.git) open.push({ kind: 'item', label: labels.viewChanges, onPick: () => options.onViewChanges(target) });
+    }
+    sections.push(open);
+  }
+  if (writable && (!target || target.isDirectory)) {
     const parent = target?.path ?? "";
     sections.push([
       { kind: "item", label: labels.newFile, onPick: () => options.onNewFile(parent) },
       { kind: "item", label: labels.newFolder, onPick: () => options.onNewFolder(parent) },
     ]);
   }
-  if (!target) {
-    sections.push([{ kind: "item", label: labels.refresh, onPick: () => options.onRefresh("") }]);
-  } else {
+  if (!target || target.isDirectory) {
+    const folder: MenuEntry[] = [];
+    if (writable && options.canPaste) folder.push({ kind: 'item', label: labels.pasteHere, onPick: options.onPaste });
+    folder.push({ kind: 'item', label: labels.refresh, onPick: () => options.onRefresh(target?.path ?? '') });
+    sections.push(folder);
+  }
+  if (target) {
     const paths: MenuEntry[] = [
       { kind: "item", label: labels.copyRelativePath, onPick: () => options.onCopyRelativePath(target) },
       { kind: "item", label: labels.copyAbsolutePath, onPick: () => options.onCopyAbsolutePath(target) },
     ];
-    // On SSH these are the only two actions; no need to make users open a submenu.
-    if (readOnly) return paths;
-
-    const open: MenuEntry[] = [];
-    if (openWithEntries.some((entry) => entry.kind !== "separator" && !entry.disabled)) {
-      open.push({ kind: "submenu", id: "openWith", label: labels.openWithSubmenu, items: openWithEntries });
-    }
-    if (!target.isDirectory) {
-      open.push({ kind: "item", label: labels.revealInFolder, onPick: () => options.onRevealInFolder(target) });
-      if (target.git) open.push({ kind: "item", label: labels.viewChanges, onPick: () => options.onViewChanges(target) });
-    }
-    if (open.length) sections.push(open);
-    sections.push([
-      { kind: "submenu", id: "copyPath", label: labels.copyPath, items: paths },
-      { kind: "item", label: labels.rename, onPick: () => options.onRename(target) },
-    ], [
-      { kind: "item", label: labels.delete, danger: true, onPick: () => options.onDelete(target) },
-    ]);
+    if (!writable) sections.push(paths);
+    else sections.push([
+      { kind: 'item', label: labels.cut, onPick: () => options.onCut(target) },
+      { kind: 'submenu', id: 'copyPath', label: labels.copyPath, items: paths },
+      { kind: 'item', label: labels.rename, onPick: () => options.onRename(target) },
+    ], [{ kind: 'item', label: labels.delete, danger: true, onPick: () => options.onDelete(target) }]);
   }
   return sections.flatMap((section, index) =>
     index === 0 ? section : [{ kind: "separator" as const }, ...section],

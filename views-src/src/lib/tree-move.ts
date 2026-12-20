@@ -5,7 +5,7 @@ export function movableEntry(entry: FileEntry): boolean {
   if (entry.outside || entry.isSymlink || /^[a-z]:/i.test(entry.path) || /[\\\0]/.test(entry.path)) return false;
   const parts = entry.path.split("/");
   return parts[parts.length - 1] === entry.name && parts.every((part) =>
-    Boolean(part) && part !== "." && part !== ".." && part !== "node_modules" && part !== ".git",
+    Boolean(part) && part !== "." && part !== ".." && !/^(node_modules|\.git)$/i.test(part),
   );
 }
 

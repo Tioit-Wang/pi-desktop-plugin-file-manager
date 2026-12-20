@@ -117,6 +117,22 @@ async function main() {
     JSON.stringify(alphaListing).slice(0, 160),
   );
 
+  mkdirSync(join(alpha, 'incoming'));
+  mkdirSync(join(alpha, 'outgoing'));
+  writeFileSync(join(alpha, 'move.txt'), 'old');
+  const snapshot = (await onPanelInvoke('fm.list', { path: '' })).entries;
+  const move = (from, options = {}) => onPanelInvoke('fm.move', {
+    from, toDir: 'incoming', expectedRoot: alpha, expectedSource: snapshot.find(entry => entry.path === from), ...options,
+  });
+  writeFileSync(join(alpha, 'move.txt'), 'changed after cut');
+  check('reject a changed source', (await move('move.txt')).code === 'STALE_MOVE');
+  check('reject a different root', (await move('move.txt', { expectedRoot: beta })).code === 'WORKSPACE_CHANGED');
+  check('do not move a directory into itself', !(await move('incoming', { toDir: 'incoming' })).entry);
+  writeFileSync(join(alpha, 'outgoing', 'child.txt'), 'new child');
+  check('adding a child does not invalidate the directory', (await move('outgoing')).ok);
+  check('move retains children', readFileSync(join(alpha, 'incoming/outgoing/child.txt'), 'utf8') === 'new child');
+  check('reject replacement directory identity', (await move('incoming', { toDir: '', from: 'incoming/outgoing' })).code === 'STALE_MOVE');
+
   console.log("\n2. 切到兄弟文件夹后基点跟着走");
   // 视图就是这样写的：一份「项目键 → 绝对路径」的记忆。
   await onPanelInvoke("fm.prefs.set", { partial: { projectRoots: { "p:grp-1": beta } } });
