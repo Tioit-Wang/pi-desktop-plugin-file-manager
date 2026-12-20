@@ -92,6 +92,15 @@ check(
 );
 check("primaryRootOf 空表给 null", roots.primaryRootOf([]) === null);
 
+const sessionDirectory = { sessionId: "selected", path: `${ALPHA}\\scratch\\selected` };
+const available = roots.browsingRoots({ ...group, sessionDirectory }, "Session folder");
+check("a session folder never displaces the project default", roots.primaryRootOf(available).path === ALPHA);
+check("nested session files choose the session root", roots.findRootForPath(available, `${sessionDirectory.path}\\run.py`)?.rel === "run.py");
+check("a prefix sibling is not the session folder", !roots.findRootForPath(available, `${sessionDirectory.path}-old\\run.py`)?.root.session);
+const temporary = roots.browsingRoots({ path: sessionDirectory.path, sessionDirectory }, "Session folder");
+check("temporary chats have exactly one named root", temporary.length === 1 && roots.primaryRootOf(temporary)?.session === true);
+check("SSH never takes a local session root", roots.browsingRoots({ ...group, remote: { path: "/srv" }, sessionDirectory }, "Session folder").length === 2);
+
 console.log("\n3. 记忆键");
 check("有 projectId 用 p: 前缀", roots.projectKeyOf(group) === "p:grp-1");
 check("没有 projectId 退回主根路径", roots.projectKeyOf({ path: ALPHA, name: "alpha" }) === `r:${ALPHA}`);

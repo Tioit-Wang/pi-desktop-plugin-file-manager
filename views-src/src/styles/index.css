@@ -1603,6 +1603,28 @@ button.json-row:hover {
 
 .fm-rootchip svg { flex: none; }
 
+.fm-topbar .fm-rootchip[data-switched="true"] {
+  background: color-mix(in oklab, #338aff 16%, var(--surface));
+  border-color: color-mix(in oklab, #338aff 55%, transparent);
+  color: var(--fg);
+}
+
+.fm-root-notice {
+  position: absolute;
+  z-index: 40;
+  inset: 42px auto auto 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  box-shadow: 0 3px 12px #0002;
+  color: var(--fg);
+  font-size: var(--fm-type-sm);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
 button.fm-rootchip:hover,
 button.fm-rootchip:focus-visible {
   border-color: var(--border);

@@ -41,6 +41,8 @@
  */
 
 const fs = require("node:fs/promises");
+const { AsyncLocalStorage } = require("node:async_hooks");
+const sessionRoot = new AsyncLocalStorage();
 const zlib = require("node:zlib");
 const path = require("node:path");
 const { isRemoteWorkspace, invokeRemote } = require("./remote-workspace.js");
@@ -242,6 +244,8 @@ async function exists(target) {
  * projectGroup()：两者刻意分开，免得视图把「基点」当成「组的身份」来记忆。
  */
 async function currentRoot() {
+  const directory = sessionRoot.getStore();
+  if (directory) return directory;
   const workspace = await pi.workspace.get();
   if (!workspace?.path) return null;
   if (isRemoteWorkspace(workspace)) throw fail("REMOTE_UNSUPPORTED", "Remote files must use the Host read gateway");
@@ -253,10 +257,15 @@ async function currentRoot() {
  * 与 roots 原样透传给视图（宿主没给就一个都不带）。视图只从这里认「这是哪个组、
  * 一共有哪些 folder」，当前看的是哪个由 prefs.projectRoots 推导。
  */
-async function projectGroup() {
-  const workspace = await pi.workspace.get();
-  if (!workspace?.path) return null;
-  return rootPayload(workspace, primaryRootOf(rootsOf(workspace)));
+async function projectGroup(workspace) {
+  const project = workspace?.path ? rootPayload(workspace, primaryRootOf(rootsOf(workspace))) : null;
+  if (isRemoteWorkspace(workspace) || !pi.session?.getActiveDirectory) return project;
+  const directory = await pi.session.getActiveDirectory();
+  if (!directory?.sessionId || typeof directory.path !== "string" || !path.isAbsolute(directory.path)) return project;
+  const sessionDirectory = { sessionId: directory.sessionId, path: directory.path };
+  if (!directory.projectPath) return { path: directory.path, name: path.basename(directory.path), sessionDirectory };
+  if (!project || !samePath(project.path, directory.projectPath)) return project;
+  return { ...project, sessionDirectory };
 }
 
 /** 把一个 root 包成发给视图的形状（基点路径 + 名字 + 组信息）。 */
@@ -417,6 +426,12 @@ async function resolveTarget(payload, mode) {
  * 项目外路径，那条路仍归 resolveExternal 管。
  */
 async function resolveGroupAbsolute(rawPath, mode) {
+  const directory = sessionRoot.getStore();
+  if (directory) {
+    const abs = path.resolve(rawPath);
+    if (!isInside(directory.path, abs)) throw fail("ESCAPE", "path escapes the session directory");
+    return resolveInsideRoot(relativeToRoot(directory.path, abs), { mode });
+  }
   const workspace = await pi.workspace.get();
   if (!workspace?.path) throw fail("NO_WORKSPACE", "no project is open");
 
@@ -1070,6 +1085,7 @@ function invalidateGitSnapshots() {
 }
 
 async function gitSnapshotFor(rootPath) {
+  if (sessionRoot.getStore()) return null;
   const cached = gitCache.get(rootPath);
   if (cached?.pending) return cached.pending;
   if (cached && Date.now() - cached.at < GIT_SNAPSHOT_TTL_MS) return cached.snapshot;
@@ -3246,13 +3262,14 @@ async function handleSearch(payload) {
   const limit = Math.min(Math.max(Number(payload?.limit) || MAX_SEARCH_MATCHES, 1), 200);
 
   let session = cursor ? searchSessions.get(cursor) : null;
-  if (!session) {
+  if (!session || session.rootPath !== rootPath) {
     // 栈里是「目录帧」而不是目录路径：帧被完整扫完才出栈，否则命中上限时
     // 该目录剩余条目会被永久丢掉（分页会漏结果）。
     session = {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       createdAt: Date.now(),
       needle: query.toLowerCase(),
+      rootPath,
       stack: [{ dir: "", entries: null, index: 0, rules: [] }],
       scanned: 0,
     };
@@ -3594,12 +3611,12 @@ async function sqliteHandle(relPath) {
     if (now - entry.usedAt > SQLITE_IDLE_MS) closeSqliteHandle(key);
   }
 
-  const cached = sqliteHandles.get(rel);
+  const cached = sqliteHandles.get(abs);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
     cached.usedAt = Date.now();
     return { db: cached.db, rel, abs, stat };
   }
-  if (cached) closeSqliteHandle(rel);
+  if (cached) closeSqliteHandle(abs);
 
   const db = new sqlite.DatabaseSync(abs, { readOnly: true });
   try {
@@ -3619,7 +3636,7 @@ async function sqliteHandle(relPath) {
     throw error;
   }
 
-  sqliteHandles.set(rel, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
+  sqliteHandles.set(abs, { db, mtimeMs: stat.mtimeMs, size: stat.size, usedAt: Date.now() });
   pruneSqliteHandles();
   return { db, rel, abs, stat };
 }
@@ -3898,11 +3915,11 @@ async function handlePrefsSet(payload) {
   return { ok: true, prefs };
 }
 
-async function handleHello() {
+async function handleHello(workspace) {
   // 组形状（主根）+ 偏好。这里**不是**当前基点：视图按 workspace.get 的同一形状
   // 认这个字段，基点由 prefs.projectRoots 推导（两条投递路径形状一致，
   // 「r:<主根路径>」这个记忆键才是稳的）。
-  const root = await projectGroup();
+  const root = await projectGroup(workspace);
   return {
     ok: true,
     root,
@@ -3950,8 +3967,6 @@ async function handleLinkOpen(payload) {
 // ── 通道路由 ────────────────────────────────────────────────────────────────
 
 const CHANNELS = {
-  "fm.hello": handleHello,
-  "fm.prefs.get": handleHello,
   "fm.prefs.set": handlePrefsSet,
   "fm.list": handleList,
   "fm.read": handleRead,
@@ -3983,17 +3998,31 @@ const CHANNELS = {
 };
 
 async function onPanelInvoke(channel, payload) {
-  const handler = CHANNELS[channel];
-  if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
   try {
     const workspace = await pi.workspace.get();
+    if (channel === "fm.hello" || channel === "fm.prefs.get") return await handleHello(workspace);
+    if (channel === "fm.workspace") return { ok: true, root: await projectGroup(workspace) };
+    const handler = CHANNELS[channel];
+    if (!handler) return { ok: false, code: "UNSUPPORTED", message: `unknown channel: ${channel}` };
+    if (payload?.sessionDirectory !== undefined) {
+      const group = await projectGroup(workspace);
+      const directory = group?.sessionDirectory;
+      if (!directory || directory.sessionId !== payload.sessionDirectory?.sessionId ||
+          directory.path !== payload.sessionDirectory?.path ||
+          (payload.workspacePath !== undefined && payload.workspacePath !== group.path) ||
+          (payload.expectedRoot !== undefined && payload.expectedRoot !== directory.path)) {
+        throw fail("WORKSPACE_CHANGED", "The active session directory changed.");
+      }
+      if (channel.startsWith("fm.git.")) throw staleGit();
+      return await sessionRoot.run({ path: directory.path, name: path.basename(directory.path) }, () => handler(payload));
+    }
     if (channel === 'fm.write' && payload?.expectedRoot && (!workspace || !samePath(selectedRootOf(workspace)?.path ?? '', payload.expectedRoot))) {
       throw fail('WORKSPACE_CHANGED', 'The selected folder changed before this document could be saved.');
     }
     if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }
-    if (isRemoteWorkspace(workspace) && !["fm.hello", "fm.prefs.get", "fm.prefs.set", "fm.link.open"].includes(channel)) {
+    if (isRemoteWorkspace(workspace) && !["fm.prefs.set", "fm.link.open"].includes(channel)) {
       return await invokeRemote(pi, workspace, channel, payload ?? {}, { isDenied, maxListEntries: MAX_LIST_ENTRIES });
     }
     return await handler(payload ?? {});

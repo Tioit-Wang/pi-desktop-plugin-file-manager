@@ -6,6 +6,8 @@
  * 报错而不是静默失败，方便 `pnpm dev` 时看出来自己在宿主外面。
  */
 
+import type { SessionDirectory } from "./roots";
+
 type Bridge = {
   invoke(channel: string, payload?: unknown): Promise<unknown>;
   on(event: string, handler: (payload: unknown) => void): () => void;
@@ -21,6 +23,12 @@ declare global {
 
 export const hasBridge = (): boolean => typeof window.pluginBridge?.invoke === "function";
 
+let sessionDirectory: SessionDirectory | undefined;
+
+export function bindSessionDirectory(directory?: SessionDirectory) {
+  sessionDirectory = directory;
+}
+
 export async function invoke<T>(channel: string, payload?: unknown): Promise<T> {
   const bridge = window.pluginBridge;
   if (!bridge?.invoke) {
@@ -28,7 +36,10 @@ export async function invoke<T>(channel: string, payload?: unknown): Promise<T> 
       code: "NO_BRIDGE",
     });
   }
-  return (await bridge.invoke(channel, payload ?? {})) as T;
+  const scoped = sessionDirectory && channel.startsWith("fm.") &&
+    !["fm.workspace", "fm.hello", "fm.prefs.get", "fm.prefs.set", "fm.link.open"].includes(channel);
+  const input = scoped ? { ...(typeof payload === "object" ? payload : {}), sessionDirectory } : payload ?? {};
+  return (await bridge.invoke(channel, input)) as T;
 }
 
 /** 订阅宿主推送；嵌入态下宿主不会推送，返回的取消函数仍然安全可调。 */

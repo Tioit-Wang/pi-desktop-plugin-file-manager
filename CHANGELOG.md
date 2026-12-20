@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
+
 ## 0.13.0
 
 - Show lightweight skeletons shaped for the directory tree, document, diff, page or table being loaded. Keep existing content during background refresh. Respect reduced motion and distinguish loading from empty and error states.
