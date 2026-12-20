@@ -146,21 +146,23 @@ export function PromptDialog({
 export function ConfirmDialog({
   title,
   body,
+  busy,
   actions,
 }: {
   title: string;
   body: string;
+  busy?: boolean;
   actions: Array<{ label: string; variant?: "primary" | "ghost" | "danger"; onPick: () => void }>;
 }) {
   return (
     <Overlay>
       <Card title={title}>
-        <div className="mb-3 text-[12px] leading-relaxed" style={{ color: "var(--secondary)" }}>
+        <div className="mb-3 text-[12px] leading-relaxed" style={{ color: "var(--secondary)", maxHeight: '45vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
           {body}
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           {actions.map((action) => (
-            <Button key={action.label} variant={action.variant} onClick={action.onPick}>
+            <Button key={action.label} variant={action.variant} onClick={action.onPick} disabled={busy}>
               {action.label}
             </Button>
           ))}

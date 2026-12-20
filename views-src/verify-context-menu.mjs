@@ -23,6 +23,7 @@ try {
   const { buildFileContextMenuEntries, withBuiltInBrowserEntry } = await import(modulePath("file-context-menu"));
   const { canMoveTo, movableEntry } = await import(modulePath("tree-move"));
   const labels = {
+    open: 'Open', toggleFolder: 'Expand folder', cut: 'Cut', pasteHere: 'Paste here',
     newFile: "New File",
     newFolder: "New Folder",
     rename: "Rename",
@@ -74,7 +75,8 @@ try {
   const calls = [];
   const track = (key) => (arg) => calls.push([key, typeof arg === "string" ? arg : arg.path]);
   const options = {
-    labels, openWithEntries,
+    labels, openWithEntries, writable: true, canPaste: false,
+    onOpen: track('open'), onCut: track('cut'), onPaste: () => calls.push(['paste']),
     onNewFile: track("file"), onNewFolder: track("folder"), onRename: track("rename"), onDelete: track("delete"),
     onCopyRelativePath: track("relative"), onCopyAbsolutePath: track("absolute"),
     onViewChanges: track("changes"), onRevealInFolder: track("reveal"), onRefresh: track("refresh"),
@@ -89,27 +91,32 @@ try {
   const file = { ...entry("src/index.html"), git: { status: "modified" } };
   const entries = menu(file);
   assert.deepEqual(names(entries), [
-    "Open With…", "Reveal in Folder", "View Changes", "|", "Copy Path", "Rename", "|", "Delete",
+    "Open", "Open With…", "Reveal in Folder", "View Changes", "|", "Cut", "Copy Path", "Rename", "|", "Delete",
   ]);
-  assert.equal(entries[0].id, "openWith");
-  assert.equal(entries[0].items, openWithEntries);
+  assert.equal(entries[1].id, "openWith");
+  assert.equal(entries[1].items, openWithEntries);
   const paths = entries.find(e => e.id === "copyPath").items;
   assert.deepEqual(names(paths), ["Copy Relative Path", "Copy Absolute Path"]);
   paths.forEach(e => e.onPick());
   entries.filter(e => e.kind === "item").forEach(e => e.onPick());
-  assert.deepEqual(calls.splice(0), ["relative", "absolute", "reveal", "changes", "rename", "delete"].map(s => [s, file.path]));
+  assert.deepEqual(calls.splice(0), ["relative", "absolute", "open", "reveal", "changes", "cut", "rename", "delete"].map(s => [s, file.path]));
   assert.equal(entries.at(-1).danger, true);
   assert(!names(menu({ ...file, git: null })).includes("View Changes"));
 
   const dir = entry("src/assets", true);
   const directory = menu(dir);
-  assert.deepEqual(names(directory), ["New File", "New Folder", "|", "Open With…", "|", "Copy Path", "Rename", "|", "Delete"]);
-  directory.slice(0, 2).forEach(e => e.onPick());
-  assert.deepEqual(calls.splice(0), [["file", dir.path], ["folder", dir.path]]);
+  assert.deepEqual(names(directory), ['Expand folder', 'Open With…', '|', 'New File', 'New Folder', '|', 'Refresh', '|', 'Cut', 'Copy Path', 'Rename', '|', 'Delete']);
+  directory.filter(entry => entry.kind === 'item').forEach(entry => entry.onPick());
+  assert.deepEqual(calls.splice(0), ['open', 'file', 'folder', 'refresh', 'cut', 'rename', 'delete'].map(action => [action, dir.path]));
   assert(!names(menu(dir, { openWithEntries: [{ ...openWithEntries[0], disabled: true }] })).includes("Open With…"));
-  for (const target of [file, dir]) {
-    assert.deepEqual(names(menu(target, { readOnly: true })), ["Copy Relative Path", "Copy Absolute Path"]);
+  for (const target of [dir, null]) {
+    menu(target, { canPaste: true }).find(entry => entry.label === 'Paste here').onPick();
+    assert.deepEqual(calls.splice(0), [['paste']]);
+    assert(!names(menu(target, { writable: false, canPaste: true })).some(label => ['Cut', 'Paste here', 'New File', 'Delete', 'Rename'].includes(label)));
   }
+  assert(!names(menu(file, { canPaste: true })).includes('Paste here'));
+  assert.deepEqual(names(menu(file, { readOnly: true })), ['Open', '|', 'Copy Relative Path', 'Copy Absolute Path']);
+  assert.deepEqual(names(menu(dir, { readOnly: true })), ['Expand folder', '|', 'Refresh', '|', 'Copy Relative Path', 'Copy Absolute Path']);
   assert.deepEqual(names(menu(null, { readOnly: true })), ["Refresh"]);
 
   const src = entry("src", true);
@@ -121,7 +128,7 @@ try {
     [src, null], [file, src], [src, src], [src, dir], [dir, file],
     [{ ...file, outside: true }, dir], [file, { ...dir, outside: true }],
     [{ ...file, isSymlink: true }, dir], [file, { ...dir, isSymlink: true }],
-    [entry("node_modules/pkg"), dir], [file, entry("lib/node_modules/pkg", true)],
+    [entry("node_modules/pkg"), dir], [file, entry("lib/node_modules/pkg", true)], [entry('NODE_MODULES/pkg'), dir],
   ]) assert(!canMoveTo(source, target), `invalid move ${source.path} to ${target?.path ?? "root"}`);
   for (const path of ["", ".", "../sibling", "/outside", "D:drive", "src//file", "dir\\escape"]) {
     assert(!movableEntry(entry(path)), `invalid source: ${path}`);

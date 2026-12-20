@@ -54,7 +54,7 @@ the shipped bundle.
 
 - **加载反馈**：首次读取时按列表、正文、差异、表格或页面显示对应的骨架。快速请求不播放动效；系统启用「减少动态效果」时使用静态占位。同一目录、文件或数据集后台刷新时优先保留已显示的内容，失败时显示错误而不是持续播放动画。
 
-- **多文件标签**：右侧可同时打开多个文档，同一路径再次打开会定位已有标签。同名文件用父目录区分。每个标签独立保留草稿和查看模式；切换标签不会触发放弃提示。保存仅写当前文件，关闭有改动的标签前可选择保存、放弃或取消。Git 差异与文件标签共用内容区，不覆盖编辑草稿。
+- **Document tabs**: Reopening a file selects its tab. Files with matching names show their parent directory. Each tab keeps its own draft and view mode. Right-click a tab to save that draft, locate the file in Explorer, copy its path or close tabs. Git diffs share the same strip without replacing drafts; commit tabs offer **Copy commit SHA**. See [tab menus and moves](#tab-menus-and-moves).
 
 - **完整目录树**：懒加载、可按层展开、目录在前。每一行的图标随文件类型变化——文件夹、代码、JSON、Markdown、样式、HTML/Vue/Svelte、YAML/TOML、Shell、SQL、图片、压缩包、字体、锁文件等各有自己的字形与配色；`package.json`、`Dockerfile`、`LICENSE`、`.gitignore` 这类特殊文件名优先于扩展名判定。
 - **选中态与悬停态明确区分**：悬停是淡淡的中性底色（只表示鼠标位置）；选中是强调色底 + 左侧强调色竖条 + 前景色文字 + 中等字重，鼠标移开也保持，悬停到选中行上还会再加深一档，不会让人误以为选中丢了。
@@ -104,6 +104,28 @@ are shown in the failure toast. `path` may belong to another registered folder
 in the project group and does not have to start with `workspace`.
 Unsaved or externally changed documents show a save/reload hint. If clipboard
 metadata cannot be attached, a toast explains the plain-text fallback.
+
+## Tab menus and moves
+
+Right-clicking a background tab does not switch editors. Close the clicked tab,
+other tabs, tabs to its right, saved tabs (including read-only Git views), or
+all tabs. A single confirmation lists the affected drafts. Cancel leaves the
+whole selection open; a failed save also stops the close. Earlier successful
+saves are not rolled back. Escape dismisses a menu and restores focus.
+
+In Explorer, right-click a file to open it or a folder to expand, collapse or
+refresh it. To move a local file, drag its row or open document tab onto a
+folder. Hover to expand a nested destination, or use the root drop zone to
+move a nested item back to the top level. Folder rows can also be dragged.
+Alternatively, choose **Cut** and then **Paste here** on a destination folder
+or the blank root area. Cut stays inside the current workspace and does not
+use the system clipboard. Choose **Cancel cut** on the source to clear it.
+
+Moves keep open drafts and their save paths together. Existing destinations
+are rejected. Save or close affected drafts before deleting a file or folder.
+These operations do not import OS files, move across projects, move symbolic
+links or write to SSH workspaces. Dragging from the tree into the Composer
+still creates a reference rather than moving the file.
 
 ## Drag a file into the Composer
 

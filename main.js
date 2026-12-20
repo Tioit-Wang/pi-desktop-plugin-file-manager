@@ -2576,10 +2576,12 @@ async function handleList(payload) {
 
     let size;
     let mtimeMs;
+    let directoryId;
     try {
       const stat = await fs.lstat(childAbs);
       if (stat.isSymbolicLink() !== isSymlink || stat.isDirectory() !== isDirectory) return null;
       mtimeMs = stat.mtimeMs;
+      if (isDirectory) directoryId = directoryIdentity(stat);
       if (!isDirectory) size = stat.size;
     } catch {
       return null;
@@ -2599,6 +2601,7 @@ async function handleList(payload) {
       name: dirent.name,
       path: childRel,
       isDirectory: isDirectory && !isSymlink,
+      ...(directoryId ? { directoryId } : {}),
       size,
       mtimeMs,
       ignored: rules.length > 0 && matchesRules(childRel, isDirectory, rules),
@@ -3194,6 +3197,10 @@ async function handleRename(payload) {
   return { ok: true, entry: entryFromStat(name, nextRel, await fs.stat(nextAbs)) };
 }
 
+function directoryIdentity(stat) {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+}
+
 async function handleMove(payload) {
   const source = await resolveInsideRoot(payload?.from ?? "", { mode: "write" });
   const target = await resolveInsideRoot(payload?.toDir ?? "", { mode: "write", allowRoot: true });
@@ -3201,7 +3208,7 @@ async function handleMove(payload) {
     throw fail("WORKSPACE_CHANGED", "The folder changed during the drag. Please try again.");
   }
 
-  const targetStat = await fs.stat(target.abs).catch(() => null);
+  const targetStat = await (target.isRoot ? fs.stat(target.abs) : fs.lstat(target.abs)).catch(() => null);
   if (!targetStat?.isDirectory()) throw fail("INVALID_PATH", "the destination is not a directory");
   if (source.abs === target.abs) return { ok: true, entry: null };
 
@@ -3215,8 +3222,14 @@ async function handleMove(payload) {
   const nextRel = target.rel ? `${target.rel}/${name}` : name;
   if (nextAbs === source.abs) return { ok: true, entry: null };
   if (isDenied(nextRel, "write")) throw fail("DENIED_PATH", `refused path: ${nextRel}`);
+  const sourceStat = await fs.lstat(source.abs);
+  const expected = payload.expectedSource;
+  if (sourceStat.isSymbolicLink() || (expected && (sourceStat.isDirectory() !== expected.isDirectory ||
+      (expected.isDirectory ? directoryIdentity(sourceStat) !== expected.directoryId :
+        sourceStat.mtimeMs !== expected.mtimeMs || sourceStat.size !== expected.size)))) {
+    throw fail("STALE_MOVE", "The source changed. Refresh the folder and try again.");
+  }
   if (await exists(nextAbs)) throw fail("EXISTS", "an entry with that name already exists");
-
   try {
     await fs.rename(source.abs, nextAbs);
   } catch (error) {

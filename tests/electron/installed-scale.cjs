@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 
-module.exports = async function installedScale({ electron, executablePath, project, temp, evidence }) {
+module.exports = async function installedScale({ electron, executablePath, project, temp, evidence, exercise }) {
   const root = path.resolve(process.env.PI_DESKTOP_DIR);
   const helpers = name => import(pathToFileURL(path.join(root, 'scripts/e2e', name + '.mjs')).href);
   const { Host, resolveHostBinary } = await helpers('host');
@@ -51,6 +51,7 @@ module.exports = async function installedScale({ electron, executablePath, proje
     ]);
     assert.ok(page.url().includes('plugins/installed/'));
     page.setDefaultTimeout(20000);
+    if (exercise) return await exercise(page, project);
     await page.getByRole('tab', { name: /^(Source Control|源代码管理)$/ }).click();
     await page.getByRole('tab', { name: /^(History|历史)$/ }).click();
     await page.getByText('Restore the last visible row', { exact: true }).click();
