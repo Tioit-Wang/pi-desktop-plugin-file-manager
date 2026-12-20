@@ -2,7 +2,7 @@ import { useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
 import type { T } from "../i18n";
 import { GitIcon } from "./GitIcons";
 
-export type SidebarView = "files" | "search" | "git";
+export type SidebarView = "files" | "search" | "git" | "artifacts";
 export const segmentId = (panelId: string, value: string) => `${panelId}-${value}`;
 
 export function nextTab(event: KeyboardEvent<HTMLButtonElement>, vertical = false) {
@@ -26,8 +26,8 @@ export function ActivityRail({ view, onView, labels, badge, hidden, children, la
 }) {
   return <div className={horizontal ? "fm-rail fm-rail-bottom" : "fm-rail"} data-sidebar-position={horizontal ? position : undefined}>
     <nav className="fm-rail-views" role="tablist" aria-label={label} aria-orientation={horizontal ? "horizontal" : "vertical"}>
-      {(["files", "search", "git"] as const).map(id => <button key={id} type="button" role="tab" className="fm-rail-btn"
-        id={segmentId("fm-sidebar", id)} data-view={id} aria-controls="fm-sidebar" aria-selected={!hidden && view === id}
+      {(["files", "search", "git", "artifacts"] as const).map(id => <button key={id} type="button" role="tab" className="fm-rail-btn"
+        id={segmentId("fm-sidebar", id)} data-view={id} aria-controls={id === "artifacts" ? "fm-artifacts" : "fm-sidebar"} aria-selected={!hidden && view === id}
         aria-label={labels[id]} title={labels[id]} tabIndex={view === id ? 0 : -1} onClick={() => onView(id, true)}
         onKeyDown={event => {
           const tab = nextTab(event, !horizontal);
@@ -35,7 +35,8 @@ export function ActivityRail({ view, onView, labels, badge, hidden, children, la
         }}>
         {id === "git" ? <GitIcon name="branch" size={horizontal ? 16 : 20} /> :
           <svg width={horizontal ? 16 : 20} height={horizontal ? 16 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            {id === "files" ? <path d="M3 6h6l2 2h10v12H3z" /> : <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>}
+            {id === "artifacts" ? <path d="M3 7 12 2l9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5" /> :
+              id === "files" ? <path d="M3 6h6l2 2h10v12H3z" /> : <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>}
           </svg>}
         {id === "git" && badge > 0 && <span className="fm-rail-badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span>}
       </button>)}

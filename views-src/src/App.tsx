@@ -27,6 +27,7 @@ import { FileIcon } from "./lib/fileIcons";
 import { IconButton } from "./components/IconButton";
 import { GitPanel, gitOperationError, type GitSegment } from "./components/GitPanel";
 import { ActivityRail, ContentBar, Segmented, StatusBar, createCaretStore, nextTab, segmentId, type SidebarView } from "./components/Workbench";
+import { SessionArtifacts } from "./components/SessionArtifacts";
 import { GitSync } from "./components/GitSync";
 import { GitIcon, GitIconPath } from "./components/GitIcons";
 import { GitCommitDetail } from "./components/GitHistory";
@@ -251,7 +252,7 @@ export default function App() {
     setSearch({ hits: [], running: false, done: true });
     setGitSummary(null);
     setIgnoreActive(false);
-    setView("files");
+    setView(current => current === "artifacts" ? current : "files");
     setGitSegment("changes");
     dispatchReview({ type: "clear" });
     expandToken.current++;
@@ -855,7 +856,7 @@ export default function App() {
     [loadDirectory, documents, t],
   );
 
-  saveRef.current = activeReview || openingPath ? null : save;
+  saveRef.current = activeReview || openingPath || view === "artifacts" ? null : save;
 
   // Ctrl/Cmd+S 在编辑器之外也得能用：点了工具栏按钮、或正停在预览 / 表格 / 树
   // 视图时，焦点不在 CodeMirror 里，编辑器自己的键位收不到这个键。编辑器内部的
@@ -1264,6 +1265,7 @@ export default function App() {
   // ── 视图切换 ─────────────────────────────────────────────────────────────
 
   const showView = useCallback((next: SidebarView, toggle = false) => {
+    if (next === "artifacts") { setView(next); return; }
     const collapsed = prefsRef.current.treeCollapsed;
     if (toggle && !collapsed && view === next) {
       persistPrefs({ treeCollapsed: true });
@@ -1300,6 +1302,8 @@ export default function App() {
         if (next === "search") searchInput.current?.focus();
         else document.getElementById(segmentId("fm-sidebar", next))?.focus();
       });
+    } else if (view === "artifacts") {
+      if (key === "w") { event.preventDefault(); setView("files"); }
     } else if (!event.shiftKey && key === "b") {
       event.preventDefault();
       persistPrefs({ treeCollapsed: sidebarOpen });
@@ -1388,7 +1392,7 @@ export default function App() {
 
   return (
     <div className="fm-app" onKeyDown={onWorkbenchKey}>
-      <header className="fm-topbar">
+      <header className="fm-topbar" hidden={view === "artifacts"}>
         <span className="fm-brand">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 6h6l2 2h10v12H3z" />
@@ -1494,7 +1498,10 @@ export default function App() {
         </IconButton>
         </div>
       </header>
-      {globalError && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
+      {globalError && view !== "artifacts" && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
+      {view === "artifacts" && <div id="fm-artifacts" role="tabpanel" aria-labelledby="fm-sidebar-artifacts">
+        {remoteReadOnly ? <div className="art-empty">{t("artifactRemote")}</div> : <SessionArtifacts t={t} locale={hostLocale} />}
+      </div>}
 
       <div ref={bodyRef} className="fm-body" data-sidebar-position={sidebarPosition} data-resizing={sidebar.dragging || undefined}>
         <aside
@@ -1763,10 +1770,10 @@ export default function App() {
         position={sidebarPosition}
         view={view}
         onView={showView}
-        hidden={!sidebarOpen}
+        hidden={!sidebarOpen && view !== "artifacts"}
         badge={git.changesReady && git.snapshot ? git.snapshot.entries.length : gitSummary?.total ?? 0}
         label={t("workbenchViews")}
-        labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit") }}
+        labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit"), artifacts: t("viewArtifacts") }}
       >
         <button
           type="button"
@@ -1826,7 +1833,7 @@ export default function App() {
         />
       ) : null}
 
-      {ready && !root ? (
+      {ready && !root && view !== "artifacts" ? (
         <div className="absolute inset-0 flex items-center justify-center" style={{ background: "var(--bg)" }}>
           <div className="max-w-[32ch] text-center">
             <div className="mb-1 text-[15px] font-medium" style={{ color: "var(--fg)" }}>
@@ -1835,6 +1842,7 @@ export default function App() {
             <div className="text-[12.5px] leading-relaxed" style={{ color: "var(--muted)" }}>
               {t("noWorkspaceCopy")}
             </div>
+            <button className="art-open" onClick={() => showView("artifacts")}>{t("viewArtifacts")}</button>
           </div>
         </div>
       ) : null}

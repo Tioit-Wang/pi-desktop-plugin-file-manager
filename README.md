@@ -1,5 +1,18 @@
 # 文件管理器（File Manager）
 
+## Session artifacts
+
+Choose the box in the activity bar to see the selected conversation's files,
+including conversations without a project. Group by file or turn; clear the
+last-N input for all turns. Select a retained version to compare it with the
+preceding one, reveal the current original, or save a new copy. The preview
+never substitutes the current disk file. Git and editor drafts are independent.
+
+The host captures native writes, command deliveries under `PI_OUTPUT_DIR`
+and explicitly presented local files. It does not scan the project. The
+`session.artifacts.read` and `session.artifacts.preview` grants are required;
+older hosts and remote projects cannot supply these snapshots.
+
 ## SSH workspaces
 
 Remote directory browsing and text/image previews use the Host's scoped
