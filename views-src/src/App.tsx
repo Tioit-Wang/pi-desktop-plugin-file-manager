@@ -5,7 +5,7 @@ import { watchWorkspace, workspaceKey, type Workspace } from "./lib/workspace";
 import { channels, failureMessage, isConflict, type DeleteResponse, type EditorOption, type EditorsResponse, type Failure, type FileEntry, type GitSummary, type HelloResponse, type ListResponse, type Prefs, type PrefsResponse, type ReadRequest, type ReadResponse, type RepoContext, type SearchHit, type SearchResponse, type WriteRequest, type WriteResponse } from "./lib/rpc";
 import { gitColor, gitGlyph, gitSummaryText, gitTitle } from "./lib/git";
 import { useTreeWatch } from "./lib/useTreeWatch";
-import { baseNameOf, formatSize, parentOf } from "./lib/format";
+import { baseNameOf, childPath, formatSize, parentOf } from "./lib/format";
 import { absoluteFullPath, absolutePathOf, findRootForPath, hostActionPath, normalizeRoots, primaryRootOf, projectKeyOf, rememberProjectRoot, resolveSelectedRoot, samePath, type WorkspaceRoot } from "./lib/roots";
 
 import { makeT, type T } from "./i18n";
@@ -14,6 +14,9 @@ import { toOpenFile, withSavedContent, type OpenFile } from "./lib/openFile";
 import { openInBuiltInBrowser, openWithDefaultApp, openWithEditor, revealInFileManager } from "./lib/hostActions";
 import { editorsFor } from "./lib/editors";
 import { buildFileContextMenuEntries, withBuiltInBrowserEntry } from "./lib/file-context-menu";
+import { tabContextMenu, type TabTarget } from './lib/tab-context-menu';
+import { movableEntry } from './lib/tree-move';
+import { useExplorerMoves } from './lib/useExplorerMoves';
 import { copyText } from "./lib/clipboard";
 import { isExternalPath, readGitHistoryRequest, watchHostOpenRequests, type HostOpenRequest } from "./lib/hostOpen";
 import { openExternalLink } from "./lib/externalLink";
@@ -48,7 +51,8 @@ type Prompt =
   | { kind: "rename"; entry: FileEntry }
   | null;
 type Conflict = { path: string; mtimeMs: number; size: number } | null;
-type Menu = { x: number; y: number; entry: FileEntry | null } | null;
+type Menu = ({ x: number; y: number; trigger: HTMLElement } & ({ entry: FileEntry | null } | { tab: TabTarget })) | null;
+const withinPath = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
 
 /** `a/b/c.txt` → ["a", "a/b"]：打开文件前要逐级展开并加载的祖先目录。 */
 function ancestorPaths(relPath: string): string[] {
@@ -124,6 +128,8 @@ export default function App() {
   const [prompt, setPrompt] = useState<Prompt>(null);
   const [conflict, setConflict] = useState<Conflict>(null);
   const [menu, setMenu] = useState<Menu>(null);
+  const [moving, setMoving] = useState(false);
+  const movePending = useRef(false);
   /** 整个项目的搜索词（「搜索」视图）。 */
   const [query, setQuery] = useState("");
   /** 树里那条即时筛选：只过滤已经加载的目录，不发请求。 */
@@ -252,6 +258,8 @@ export default function App() {
     directoryRequests.current.clear();
     setExpanding(false);
     setMenu(null);
+    setConfirmDelete(null);
+    setPrompt(null);
   }, []);
 
   /**
@@ -519,7 +527,7 @@ export default function App() {
     (next ?? document.getElementById(segmentId("fm-sidebar", view)))?.focus({ preventScroll: true });
   });
   const closeReview = (key: string) => {
-    dispatchReview({ type: "close", key });
+    dispatchReview({ type: "close", keys: new Set([key]) });
     focusActiveTab();
   };
 
@@ -612,30 +620,36 @@ export default function App() {
     [openEntry],
   );
 
-  const closeTab = (path: string) => {
-    const tab = documents.get(path);
-    if (!tab || saving) return;
+  const closeTabs = (targets: TabTarget[]) => {
+    if (!targets.length || saving || movePending.current) return;
+    const paths = targets.flatMap(tab => tab.kind === 'file' ? [tab.path] : []);
+    const reviews = new Set(targets.flatMap(tab => tab.kind === 'file' ? [] : [reviewKey(tab)]));
+    const dirtyPaths = paths.filter(path => documents.get(path)?.dirty);
+    const revision = revisionRef.current;
     const close = () => {
-      const wasActive = documents.active === tab;
+      if (revision !== revisionRef.current || movePending.current) return;
+      const previous = documents.active;
       ++openTokenRef.current;
       setOpeningPath(null);
-      documents.remove(path);
-      if (wasActive) {
+      documents.remove(paths);
+      if (reviews.size) dispatchReview({ type: 'close', keys: reviews });
+      if (previous !== documents.active) {
         setError(null);
         const next = documents.active?.file.path;
         setSelected(next && !isExternalPath(next) ? next : null);
         if (next && documents.active?.changed && !documents.active.dirty) void openEntry({ path: next }, true);
         if (!next && !activeReview) {
-          const fallback = review.tabs[review.tabs.length - 1];
+          const fallback = review.tabs.filter(tab => !reviews.has(reviewKey(tab))).at(-1);
           if (fallback) dispatchReview({ type: "activate", key: reviewKey(fallback) });
         }
       }
       focusActiveTab();
     };
-    if (!tab.dirty) { close(); return; }
+    if (!dirtyPaths.length) { close(); return; }
     pendingRef.current = close;
-    setGuard({ body: t('closeDirtyFile', { name: path }), paths: [path] });
+    setGuard({ body: t('closeDirtyFile', { name: dirtyPaths.join(', ') }), paths: dirtyPaths });
   };
+  const closeTab = (path: string) => closeTabs([{ kind: 'file', path }]);
 
   const persistPrefs = useCallback((partial: Partial<Prefs>) => {
     setPrefs((prev) => ({ ...prev, ...partial }));
@@ -776,7 +790,7 @@ export default function App() {
   const save = useCallback(
     async (override?: { mtimeMs: number; size: number }, path = documents.active?.file.path): Promise<boolean> => {
       const tab = path ? documents.get(path) : undefined;
-      if (!tab || tab.file.kind !== 'text' || tab.file.readOnly) return false;
+      if (movePending.current || !tab || tab.file.kind !== 'text' || tab.file.readOnly) return false;
       // 没有改动就不写盘：Ctrl+S 是习惯动作，不该白抬一次 mtime、白记一行审计，
       // 更不该因为文件在别处被改过而弹出一个「冲突」。带 override 的是冲突框里的
       // 「覆盖」，那是显式意图，照写。
@@ -929,6 +943,7 @@ export default function App() {
 
   const onPromptSubmit = async (value: string) => {
     const active = prompt;
+    const revision = revisionRef.current;
     setPrompt(null);
     if (!active) return;
     try {
@@ -946,10 +961,15 @@ export default function App() {
         await loadDirectory(active.parent, true);
         if (active.parent) setExpanded((prev) => new Set(prev).add(active.parent));
       } else if (active.kind === "rename") {
+        if (documents.tabs.some(tab => withinPath(tab.file.path, childPath(parentOf(active.entry.path), value)))) {
+          setError(t('moveConflict'));
+          return;
+        }
         const response = await invoke<{ ok: true; entry: FileEntry } | Failure>(channels.rename, {
           path: active.entry.path,
           newName: value,
         });
+        if (revision !== revisionRef.current) return;
         if (!response.ok) {
           setError(failureMessage(response, t));
           return;
@@ -965,6 +985,11 @@ export default function App() {
   };
   const runDelete = useCallback(
     async (entry: FileEntry) => {
+      const revision = revisionRef.current;
+      if (documents.tabs.some(tab => tab.dirty && withinPath(tab.file.path, entry.path))) {
+        setError(t('deleteDraft'));
+        return;
+      }
       const external = isExternalPath(entry.path);
       try {
         const response = await invoke<DeleteResponse | Failure>(channels.delete, {
@@ -972,50 +997,82 @@ export default function App() {
           // 项目外路径要显式声明：主进程只查黑名单，不再要求落在项目根内。
           ...(external ? { external: true } : {}),
         });
+        if (revision !== revisionRef.current) return;
         if (!response.ok) {
           setError(failureMessage(response, t));
           return;
         }
         // 项目外路径没有树目录可刷新，也不参与选中态。
         if (!external) await loadDirectory(parentOf(entry.path), true);
+        if (revision !== revisionRef.current) return;
         setSelected((prev) => (prev === entry.path ? null : prev));
         // 删的正是当前打开的文件：编辑器里那份内容已经没有对应的磁盘文件了。
-        const within = (p: string) => p === entry.path || p.startsWith(entry.path + '/');
-        for (const tab of documents.tabs) if (within(tab.file.path)) documents.remove(tab.file.path);
+        documents.remove(documents.tabs.filter(tab => !tab.dirty && withinPath(tab.file.path, entry.path)).map(tab => tab.file.path));
         if (!external) refreshChangesRef.current();
       } catch (cause) {
         setError(String((cause as Error).message));
       }
     },
-    [loadDirectory, t],
+    [documents, loadDirectory, t],
   );
 
   const moveEntry = async (entry: FileEntry, toDir: string) => {
-    if (remoteReadOnly || inFlightRef.current) return;
+    if (remoteReadOnly || inFlightRef.current || movePending.current) return false;
+    const destination = childPath(toDir, entry.name);
+    if (documents.tabs.some(tab => withinPath(tab.file.path, destination))) {
+      setError(t('moveConflict'));
+      return false;
+    }
     const revision = revisionRef.current;
+    movePending.current = true;
+    setMoving(true);
+    setError(null);
+    ++openTokenRef.current;
+    setOpeningPath(null);
     try {
       const result = await invoke<{ ok: true; entry: FileEntry | null } | Failure>(channels.move, {
         from: entry.path, toDir, workspacePath: workspaceRef.current?.path, expectedRoot: activeRoot?.path,
+        expectedSource: entry.isDirectory ? { isDirectory: true, directoryId: entry.directoryId }
+          : { isDirectory: false, mtimeMs: entry.mtimeMs, size: entry.size },
       });
-      if (revision !== revisionRef.current) return;
-      if (!result.ok) { setError(failureMessage(result, t)); return; }
-      if (!result.entry) return;
+      if (revision !== revisionRef.current) return false;
+      if (!result.ok) { setError(failureMessage(result, t)); return false; }
+      if (!result.entry) return false;
       const dest = result.entry.path;
-      const within = (path: string) => path === entry.path || path.startsWith(entry.path + "/");
+      const within = (path: string) => withinPath(path, entry.path);
+      ++openTokenRef.current;
+      setOpeningPath(null);
       documents.move(entry.path, dest);
       refreshChangesRef.current();
+      setFilter('');
       setSelected(dest);
       expandToken.current++;
       setExpanding(false);
       setExpanded(prev => new Set([...prev].filter(path => !within(path)).concat(ancestorPaths(dest))));
       setDirectories(prev => new Map([...prev].filter(([path]) => !within(path))));
+      for (const path of directoryRequests.current.keys()) if (within(path)) directoryRequests.current.delete(path);
+      if (query.trim()) void runSearch(query);
       await Promise.all([loadDirectory(parentOf(entry.path), true), loadDirectory(toDir, true)]);
-    } catch (cause) { if (revision === revisionRef.current) setError(String((cause as Error).message)); }
+      return true;
+    } catch (cause) {
+      if (revision === revisionRef.current) setError(String((cause as Error).message));
+      return false;
+    } finally {
+      movePending.current = false;
+      setMoving(false);
+    }
   };
+  const moves = useExplorerMoves(directories, revisionRef.current, !remoteReadOnly && !saving && !moving, moveEntry);
 
-  const openMenu = (event: React.MouseEvent, entry: FileEntry | null) => {
+  const openMenu = (event: React.MouseEvent<HTMLElement>, entry: FileEntry | null) => {
     if (entry) setSelected(entry.path);
-    setMenu({ x: event.clientX, y: event.clientY, entry });
+    setMenu({ x: event.clientX, y: event.clientY, entry, trigger: event.currentTarget });
+  };
+  const openTabMenu = (event: React.MouseEvent<HTMLElement>, tab: TabTarget) => {
+    event.preventDefault();
+    const trigger = event.currentTarget.querySelector<HTMLElement>('[role=tab]') ?? event.currentTarget;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setMenu({ x: rect.left, y: rect.bottom + 3, tab, trigger });
   };
 
   /**
@@ -1057,11 +1114,11 @@ export default function App() {
    * 复制一段路径到剪贴板。成功与失败都给 toast：这是「点了应该有反应」的动作，
    * 静默失败会让人以为系统剪贴板坏了。文案里带上复制的内容，方便自证。
    */
-  const copyPath = useCallback(async (value: string) => {
+  const copyPath = useCallback(async (value: string, sha = false) => {
     const ok = await copyText(value);
     void invoke("ui.showToast", {
       message: ok
-        ? tRef.current("pathCopied", { path: value })
+        ? sha ? tRef.current('shaCopied') : tRef.current("pathCopied", { path: value })
         : tRef.current("copyFailed"),
     }).catch(() => {});
   }, []);
@@ -1093,11 +1150,10 @@ export default function App() {
       return [{ kind: "item", label: t("openWithEmpty"), disabled: true, onPick: () => {} }];
     }
     const absolute = absoluteFullPath(target.path, activeRootRef.current);
-    const items: MenuEntry[] = [
+    const items: MenuEntry[] = target.isDirectory ? [] : [
       {
         kind: "item",
         label: t("openWithDefault"),
-        disabled: target.isDirectory,
         onPick: () => runHostAction("open", hostActionPath(target.path, activeRootRef.current)),
       },
     ];
@@ -1132,7 +1188,7 @@ export default function App() {
    * 这一条路）；打开之后才发生的改动——用户自己刚存过一次——由树里的徽标补上，
    * 否则「保存之后右侧的『变更』按钮凭空消失」。
    */
-  const listedOpenFile = openFile && directories.get(parentOf(openFile.path))?.entries?.find(e => e.path === openFile.path);
+  const listedOpenFile = openFile && moves.lookup(openFile.path);
   const openFileGit = listedOpenFile ? listedOpenFile.git : openFile?.git ?? null;
 
   const changeViewerMode = (mode: ViewerMode) => {
@@ -1143,12 +1199,26 @@ export default function App() {
     else if (viewer.modes.includes("tree")) persistPrefs({ jsonTree: mode === "tree" });
   };
 
-  const menuEntries = (): MenuEntry[] => {
-    const target = menu?.entry ?? null;
+  const menuEntries = (current: NonNullable<Menu>): MenuEntry[] => {
+    const absolute = (path: string) => absoluteFullPath(path, fileRoot);
+    if ('tab' in current) return tabContextMenu({
+      target: current.tab, t, busy: saving || moving, absolute,
+      tabs: [...documentTabs.map(({ file }) => ({ kind: 'file' as const, path: file.path })), ...review.tabs],
+      dirty: new Set(documentTabs.filter(tab => tab.dirty).map(tab => tab.file.path)),
+      close: closeTabs, save: path => void save(undefined, path), copy: value => void copyPath(value, current.tab.kind === 'commit'),
+      reveal: path => revealPath(path, false),
+    });
+    const target = current.entry;
     return buildFileContextMenuEntries({
       readOnly: remoteReadOnly,
+      writable: moves.enabled && (!target || movableEntry(target)),
+      canPaste: moves.canPaste(target),
       target,
       labels: {
+        open: t('open'),
+        toggleFolder: t(target && expanded.has(target.path) ? 'collapseFolder' : 'expandFolder'),
+        cut: t(target && moves.pending?.path === target.path ? 'cancelCut' : 'cut'),
+        pasteHere: t('pasteHere'),
         newFile: t("newFile"),
         newFolder: t("newFolder"),
         rename: t("rename"),
@@ -1159,24 +1229,35 @@ export default function App() {
         openWithSubmenu: t("openWithSubmenu"),
         viewChanges: t("viewChanges"),
         revealInFolder: t("revealInFolder"),
-        refresh: t("refresh"),
+        refresh: t(target ? 'refreshFolder' : 'refresh'),
       },
-      openWithEntries: target ? openWithEntries(target) : [],
+      openWithEntries: target && !remoteReadOnly ? openWithEntries(target) : [],
+      onOpen: entry => entry.isDirectory ? toggleDirectory(entry.path) : requestOpen(entry),
+      onCut: entry => {
+        moves.toggleCut(entry);
+        current.trigger.focus({ preventScroll: true });
+      },
+      onPaste: () => void moves.paste(target),
       onNewFile: (parent) => setPrompt({ kind: "newFile", parent }),
       onNewFolder: (parent) => setPrompt({ kind: "newFolder", parent }),
       onRename: (entry) => setPrompt({ kind: "rename", entry }),
       onDelete: (entry) => {
+        if (documents.tabs.some(tab => tab.dirty && withinPath(tab.file.path, entry.path))) {
+          setError(t('deleteDraft'));
+          return;
+        }
         setSelected(entry.path);
         setConfirmDelete({ entry });
       },
       onCopyRelativePath: (entry) => void copyPath(entry.path),
-      onCopyAbsolutePath: (entry) =>
-        void copyPath(absoluteFullPath(entry.path, root?.remote && activeRootRef.current
-          ? { ...activeRootRef.current, path: root.remote.path } : activeRootRef.current)),
+      onCopyAbsolutePath: (entry) => void copyPath(absolute(entry.path)),
       onViewChanges: (entry) => { setMenu(null); openDiff(entry.path); },
       onRevealInFolder: (entry) =>
         runHostAction("reveal", hostActionPath(entry.path, activeRootRef.current)),
-      onRefresh: (directory) => void loadDirectory(directory, true),
+      onRefresh: (directory) => {
+        if (directory) setExpanded(prev => new Set(prev).add(directory));
+        void loadDirectory(directory, true);
+      },
     });
   };
 
@@ -1207,7 +1288,8 @@ export default function App() {
   };
 
   const onWorkbenchKey = (event: React.KeyboardEvent) => {
-    if (event.defaultPrevented || event.altKey || event.repeat || event.nativeEvent.isComposing || guard || prompt || conflict || confirmDelete) return;
+    if (event.defaultPrevented || event.altKey || event.repeat || event.nativeEvent.isComposing || menu || guard || prompt || conflict || confirmDelete) return;
+    if (event.key === 'Escape' && moves.pending) { moves.cancelCut(); return; }
     if (!(event.ctrlKey || event.metaKey)) return;
     const key = event.key.toLowerCase();
     if (event.shiftKey && (key === "e" || key === "f" || key === "g")) {
@@ -1285,20 +1367,23 @@ export default function App() {
    * 点搜索结果：逐级展开并加载祖先目录，然后打开它。与树里点同一个文件后
    * 的视觉结果一致（展开、高亮、内容区装载），只是入口不同。
    */
-  const openHit = (hit: SearchHit) => {
+  const revealPath = (path: string, directory: boolean) => {
     const revision = revisionRef.current;
-    setView("files");
+    showView('files');
     setFilter("");
-    const parents = ancestorPaths(hit.path);
-    setExpanded(prev => new Set([...prev, ...parents, ...(hit.isDirectory ? [hit.path] : [])]));
-    setSelected(hit.path);
-    if (!hit.isDirectory) void openEntry({ path: hit.path });
+    const parents = [...ancestorPaths(path), ...(directory ? [path] : [])];
+    setExpanded(prev => new Set([...prev, ...parents]));
+    setSelected(path);
     void (async () => {
-      for (const parent of [...parents, ...(hit.isDirectory ? [hit.path] : [])]) {
+      for (const parent of parents) {
         if (revision !== revisionRef.current) return;
         await loadDirectory(parent);
       }
     })();
+  };
+  const openHit = (hit: SearchHit) => {
+    revealPath(hit.path, hit.isDirectory);
+    if (!hit.isDirectory) void openEntry({ path: hit.path });
   };
 
   return (
@@ -1520,7 +1605,7 @@ export default function App() {
                   </div>
                   <Tree
                     key={activeRoot?.path}
-                    onMove={remoteReadOnly || saving ? undefined : moveEntry}
+                    moves={moves}
                     onComposerFileDrag={!remoteReadOnly && root && activeRoot && window.pluginBridge?.startComposerFileDrag
                       ? (entry) => window.pluginBridge?.startComposerFileDrag?.({
                         workspace: root.path,
@@ -1562,11 +1647,19 @@ export default function App() {
                 const name = baseNameOf(file.path);
                 const label = (nameCounts.get(name) ?? 0) > 1 ? `${name} — ${parentOf(file.path) || "."}` : name;
                 const active = file.path === openFile?.path && !activeReview;
-                return <div className="fm-file-tab" key={file.path} data-active={active}>
+                const entry = moves.enabled && !isExternalPath(file.path) ? moves.lookup(file.path) : undefined;
+                return <div className="fm-file-tab" key={file.path} data-active={active}
+                  data-menu={menu && 'tab' in menu && menu.tab.kind === 'file' && menu.tab.path === file.path || undefined}
+                  onContextMenu={event => openTabMenu(event, { kind: 'file', path: file.path })}
+                  draggable={!!entry && !entry.isDirectory && movableEntry(entry)}
+                  onDragStart={event => {
+                    if (!entry || entry.isDirectory || !moves.start(event.dataTransfer, entry)) event.preventDefault();
+                    else showView('files');
+                  }}>
                   <PaneTab id={fileTabId(file.path)} label={label} title={file.path} accessible={label + (modified ? " •" : "")} dirty={modified}
                     icon={<FileIcon name={name} isDirectory={false} size={13} />} active={active} onClick={() => void openEntry({ path: file.path })} />
                   <button type="button" className="fm-tab-close" title={`${t("close")} ${file.path}`} aria-label={`${t("close")} ${file.path}`}
-                    disabled={saving} onClick={() => closeTab(file.path)}>×</button>
+                    disabled={saving || moving} onClick={() => closeTab(file.path)}>×</button>
                 </div>;
               })}
               {review.tabs.map(tab => {
@@ -1577,7 +1670,8 @@ export default function App() {
                 const detail = tab.kind === "commit" ? t("gitCommit") : active && diffEntry && git.changesReady
                   ? t(diffScope === "staged" ? "diffScopeStaged" : "diffScopeWorktree") : t("changes");
                 const description = tab.kind === "diff" ? `${path} · ${t("changes")}` : `${path.slice(0, 7)} · ${t("commitDetail")}`;
-                return <div className="fm-file-tab" key={key} data-active={active}>
+                return <div className="fm-file-tab" key={key} data-active={active} onContextMenu={event => openTabMenu(event, tab)}
+                  data-menu={menu && 'tab' in menu && menu.tab.kind !== 'file' && reviewKey(menu.tab) === key || undefined}>
                   <PaneTab id={reviewTabId(key)} label={label} title={tab.kind === "diff" ? path : `${path} · ${tab.commit.subject}`}
                     accessible={description} detail={detail} icon={<GitIcon name={tab.kind === "diff" ? "changes" : "commit"} size={13} />}
                     active={active} onClick={() => activateReview(key)} />
@@ -1607,8 +1701,8 @@ export default function App() {
               {!activeReview && <div className="fm-file-tools">
                 <span className="fm-editor-fact">{formatSize(openFile.size)}</span>
                 {openFile.kind === "text" && <span className="fm-editor-fact">{t(openFile.readOnly ? "readOnly" : saving ? "saving" : dirty ? "dirty" : "saved")}</span>}
-                <IconButton small label={t("reload")} onClick={reloadFromDisk} disabled={saving}><GitIconPath name="refresh" /></IconButton>
-                {openFile.kind === "text" && <IconButton small label={t("save")} disabled={!dirty || saving || openFile.readOnly} onClick={() => void save()}>
+                <IconButton small label={t("reload")} onClick={reloadFromDisk} disabled={saving || moving}><GitIconPath name="refresh" /></IconButton>
+                {openFile.kind === "text" && <IconButton small label={t("save")} disabled={!dirty || saving || moving || openFile.readOnly} onClick={() => void save()}>
                   <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8" />
                 </IconButton>}
               </div>}
@@ -1716,7 +1810,10 @@ export default function App() {
       />
 
       {menu ? (
-        <ContextMenu x={menu.x} y={menu.y} entries={menuEntries()} onClose={() => setMenu(null)} />
+        <ContextMenu x={menu.x} y={menu.y} entries={menuEntries(menu)} onClose={reason => {
+          setMenu(null);
+          if (reason === 'escape') menu.trigger.focus({ preventScroll: true });
+        }} />
       ) : null}
 
       {/* 组的文件夹菜单：只有一个 root（或老宿主不给组信息）时它根本不会被打开。 */}
@@ -1746,6 +1843,7 @@ export default function App() {
         <ConfirmDialog
           title={t("dirtyPromptTitle")}
           body={guard.body}
+          busy={saving}
           actions={[
             {
               label: t("cancel"),
@@ -1770,11 +1868,16 @@ export default function App() {
               variant: "primary",
               onPick: () => {
                 const next = pendingRef.current;
-                pendingRef.current = null;
                 const paths = guard.paths;
                 void (async () => {
-                  for (const path of paths) if (documents.get(path)?.dirty && !await save(undefined, path)) { setGuard(null); return; }
-                  setGuard(null); next?.();
+                  for (const path of paths) {
+                    if (pendingRef.current !== next) return;
+                    if (documents.get(path)?.dirty && !await save(undefined, path)) break;
+                  }
+                  if (pendingRef.current !== next) return;
+                  pendingRef.current = null;
+                  setGuard(null);
+                  if (paths.every(path => !documents.get(path)?.dirty)) next?.();
                 })();
               },
             },

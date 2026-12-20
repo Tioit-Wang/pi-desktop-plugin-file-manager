@@ -293,6 +293,7 @@ type SurfaceProps = {
 /** 一层菜单。自己负责量尺寸并把位置夹进视口；子菜单超出右边就翻到左手边。 */
 function MenuSurface(props: SurfaceProps) {
   const { id, anchor, entries } = props;
+  const hasIcons = entries.some(item => item.kind !== 'separator' && item.icon);
   const ref = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState({ left: anchor.left, top: anchor.top });
 
@@ -322,10 +323,14 @@ function MenuSurface(props: SurfaceProps) {
       role="menu"
       aria-orientation="vertical"
       {...{ [SURFACE_ATTR]: id }}
-      className="pointer-events-auto fixed min-w-[178px] rounded-lg border py-1 shadow-2xl"
+      className="pointer-events-auto fixed rounded-lg border py-1 shadow-lg"
       style={{
         left: position.left,
         top: position.top,
+        minWidth: `min(178px, calc(100vw - ${2 * MARGIN}px))`,
+        maxHeight: `calc(100vh - ${2 * MARGIN}px)`,
+        maxWidth: `calc(100vw - ${2 * MARGIN}px)`,
+        overflowY: "auto",
         borderColor: "var(--border-strong)",
         background: "var(--surface-raised)",
         color: "var(--fg)",
@@ -368,9 +373,9 @@ function MenuSurface(props: SurfaceProps) {
               color: entry.danger ? "var(--danger)" : "var(--secondary)",
             }}
           >
-            <span className="inline-flex w-[15px] flex-none items-center justify-center" aria-hidden="true">
+            {hasIcons && <span className="inline-flex w-[15px] flex-none items-center justify-center" aria-hidden="true">
               {entry.icon}
-            </span>
+            </span>}
             <span className="min-w-0 flex-1 truncate">{entry.label}</span>
             {entry.hint ? (
               <span className="flex-none text-[10.5px]" style={{ color: "var(--faint)" }}>

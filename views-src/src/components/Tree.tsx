@@ -6,10 +6,8 @@ import { formatSize } from "../lib/format";
 import type { T } from "../i18n";
 import { gitColor, gitGlyph, gitTitle } from "../lib/git";
 import { canMoveTo, movableEntry } from "../lib/tree-move";
+import type { useExplorerMoves } from "../lib/useExplorerMoves";
 import { WindowList, type ListNavigation } from "./WindowList";
-
-const DRAG_TYPE = "application/x-pi-file-manager-tree-move";
-const dropOutline = { outline: "2px solid var(--accent)", outlineOffset: -2 };
 
 export type DirState = {
   loading?: boolean;
@@ -28,9 +26,9 @@ type Props = {
   onToggle: (path: string) => void;
   onOpen: (entry: FileEntry) => void;
   onRefreshDir: (path: string) => void;
-  onMove?: (entry: FileEntry, targetDirectory: string) => void;
+  moves?: ReturnType<typeof useExplorerMoves>;
   onComposerFileDrag?: (entry: FileEntry) => boolean;
-  onContextMenu: (event: React.MouseEvent, entry: FileEntry | null) => void;
+  onContextMenu: (event: React.MouseEvent<HTMLElement>, entry: FileEntry | null) => void;
 };
 
 type Row =
@@ -96,7 +94,7 @@ export function Tree({
   onToggle,
   onOpen,
   onRefreshDir,
-  onMove,
+  moves,
   onComposerFileDrag,
   onContextMenu,
 }: Props) {
@@ -107,24 +105,24 @@ export function Tree({
     () => buildRows("", 0, directories, expanded, showIgnored, t, needle),
     [directories, expanded, showIgnored, t, needle],
   );
-  const [drag, setDrag] = useState<{ entry: FileEntry; rows: Row[]; token: string } | null>(null);
+  const dragged = moves?.dragged;
   const [highlight, setHighlight] = useState<string | null>(null);
-  // A refresh/root switch changes the rows snapshot, even for identically named files.
-  const activeDrag = onMove && drag?.rows === rows ? drag : null;
   useEffect(() => {
-    if (drag && !activeDrag) { setDrag(null); setHighlight(null); }
-  }, [drag, activeDrag]);
+    if (!dragged) setHighlight(null);
+    if (!dragged || !highlight || expanded.has(highlight)) return;
+    const timer = window.setTimeout(() => onToggle(highlight), 650);
+    return () => window.clearTimeout(timer);
+  }, [dragged, highlight, expanded, onToggle]);
 
-  const finishDrag = () => { setDrag(null); setHighlight(null); };
-  const destination = (event: React.DragEvent<HTMLDivElement>): string | null => {
-    if (!activeDrag || !event.dataTransfer.types.includes(DRAG_TYPE)) return null;
+  const destination = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!moves || !dragged) return undefined;
     const node = event.target as Element;
     const rowIndex = node.closest<HTMLElement>("[data-row-index]")?.dataset.rowIndex;
     const row = rowIndex === undefined ? null : rows[Number(rowIndex)];
     const atRoot = node === event.currentTarget || !!node.closest("[data-root-drop]");
-    if (!atRoot && row?.kind !== "entry") return null;
-    const target = row?.kind === "entry" ? row.entry : null;
-    return canMoveTo(activeDrag.entry, target) ? target?.path ?? "" : null;
+    const note = node.closest<HTMLElement>('[data-note-path]')?.dataset.notePath;
+    const target = atRoot ? null : row?.kind === 'entry' ? row.entry : note ? moves.lookup(note) : undefined;
+    return target !== undefined && moves.accepts(event.dataTransfer, target) ? target : undefined;
   };
 
   // 选中项滚入视野——搜索跳转之后需要它。
@@ -201,28 +199,25 @@ export function Tree({
       className="min-h-0 flex-1 overflow-auto px-1.5 pb-4"
       onDragOver={(event) => {
         event.preventDefault(); // Also prevent native file/URL navigation for foreign payloads.
-        const path = destination(event);
-        event.dataTransfer.dropEffect = path === null ? "none" : "move";
-        setHighlight(path);
+        const target = destination(event);
+        event.dataTransfer.dropEffect = target === undefined ? "none" : "move";
+        setHighlight(target === undefined ? null : target?.path ?? '');
       }}
       onDragLeave={(event) => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setHighlight(null);
       }}
-      onDragEnd={finishDrag}
       onDrop={(event) => {
         event.preventDefault();
-        const path = destination(event);
-        finishDrag();
-        // Never read paths from dataTransfer. Only this particular drag may consume the in-memory entry.
-        if (activeDrag && path !== null && event.dataTransfer.getData(DRAG_TYPE) === activeDrag.token) {
-          onMove?.(activeDrag.entry, path);
-        }
+        const target = destination(event);
+        setHighlight(null);
+        if (target !== undefined) moves?.drop(event.dataTransfer, target);
       }}
       onContextMenu={(event) => {
         // 空白处右键：不带条目，菜单只提供「在此新建」与刷新。
         if ((event.target as HTMLElement).closest(".tree-row")) return;
         event.preventDefault();
-        onContextMenu(event, null);
+        const parent = (event.target as HTMLElement).closest<HTMLElement>('[data-note-path]')?.dataset.notePath;
+        onContextMenu(event, parent ? moves?.lookup(parent) ?? null : null);
       }}
     >
       <WindowList items={rows} height={27} navigation={navigation} className="fm-tree-window">{(row, index) => {
@@ -231,6 +226,7 @@ export function Tree({
           return (
             <div
               key={`note:${row.path}:${row.text}`}
+              data-note-path={row.error ? undefined : row.path}
               className="flex min-h-[24px] items-center gap-1.5 py-0.5 pr-2 text-[11.5px]"
               style={{
                 paddingLeft: 12 + row.depth * 14,
@@ -256,7 +252,7 @@ export function Tree({
         const isSelected = selected === entry.path;
         const isExpanded = expanded.has(entry.path);
         const dimmed = entry.ignored && showIgnored;
-        const canMove = !!onMove && movableEntry(entry);
+        const canMove = moves?.enabled && movableEntry(entry);
         const canReference = !!onComposerFileDrag && !entry.isDirectory && !entry.isSymlink && !entry.outside;
 
         return (
@@ -264,6 +260,8 @@ export function Tree({
             key={entry.path}
             type="button"
             data-path={entry.path}
+            data-drop-target={dragged && highlight === entry.path ? true : undefined}
+            data-cut={moves?.pending?.path === entry.path || undefined}
             data-row-index={index}
             data-selected={isSelected ? "true" : undefined}
             data-ignored={dimmed ? "true" : undefined}
@@ -283,13 +281,8 @@ export function Tree({
             draggable={canMove || canReference}
             onDragStart={(event) => {
               const reference = canReference && onComposerFileDrag?.(entry);
-              if (canMove) {
-                const token = crypto.randomUUID();
-                event.dataTransfer.effectAllowed = reference ? "copyMove" : "move";
-                event.dataTransfer.setData(DRAG_TYPE, token);
-                setHighlight(null);
-                setDrag({ entry, rows, token });
-              } else if (reference) {
+              if (moves?.start(event.dataTransfer, entry, reference)) return;
+              if (reference) {
                 event.dataTransfer.effectAllowed = "copy";
               } else {
                 event.preventDefault();
@@ -304,8 +297,7 @@ export function Tree({
             }}
             className="tree-row"
             style={{ paddingLeft: 6 + row.depth * 14,
-              ...(activeDrag && highlight === entry.path ? dropOutline : {}),
-              opacity: activeDrag?.entry === entry ? 0.55 : undefined,
+              opacity: dragged === entry ? 0.55 : undefined,
             }}
           >
             <span
@@ -332,6 +324,7 @@ export function Tree({
             <FileIcon name={entry.name} isDirectory={entry.isDirectory} expanded={isExpanded} />
 
             <span className="tree-name">{entry.name}</span>
+            {dragged && highlight === entry.path && <span className="fm-drop-hint">{t('moveHere')}</span>}
 
             {entry.isSymlink ? (
               <span aria-hidden="true" className="tree-mark">
@@ -368,9 +361,8 @@ export function Tree({
           </button>
         );
       }}</WindowList>
-      {activeDrag && canMoveTo(activeDrag.entry, null) ? (
-        <div data-root-drop="" className="sticky bottom-0 rounded border border-dashed px-2 py-1 text-center text-xs"
-          style={{ background: "var(--surface)", borderColor: "var(--border-strong)", ...(highlight === "" ? dropOutline : {}) }}>
+      {dragged && canMoveTo(dragged, null) ? (
+        <div data-root-drop="" data-drop-target={highlight === '' || undefined} className="fm-root-drop">
           {t("dropAtRoot")}
         </div>
       ) : null}

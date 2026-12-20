@@ -2,6 +2,7 @@ import { useReducer, useRef } from 'react';
 import type { TabEditorSnapshot } from './editor';
 import type { OpenFile } from './openFile';
 import type { ViewerMode } from './viewers';
+import { selectionAfterClose } from './pane';
 
 type Tab = { file: OpenFile; dirty: boolean; changed: boolean; mode?: ViewerMode; editor?: TabEditorSnapshot };
 /** Ordered by first open, not by last activation. The active view is the only live editor. */
@@ -20,11 +21,10 @@ export function useDocumentTabs() {
     },
     activate(path: string) { if (store.current.has(path)) { key.current = path; redraw(); } },
     patch(path: string, value: Partial<Tab>) { const tab = store.current.get(path); if (tab) { Object.assign(tab, value); redraw(); } },
-    remove(path: string) {
-      const paths = [...store.current.keys()]; const i = paths.indexOf(path);
-      if (i < 0) return;
-      store.current.delete(path);
-      if (key.current === path) key.current = paths[i + 1] ?? paths[i - 1] ?? null;
+    remove(paths: string[]) {
+      if (!paths.length) return;
+      key.current = selectionAfterClose([...store.current.keys()], key.current, new Set(paths));
+      for (const path of paths) store.current.delete(path);
       redraw();
     },
     move(from: string, to: string) {

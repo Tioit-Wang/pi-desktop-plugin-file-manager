@@ -64,6 +64,14 @@ async function verify() {
     await reveal('notes.txt');
     await select(strip.getByRole('tab', { name: 'notes.txt', exact: true }));
     assert.equal(await rail.getByRole('tab', { name: 'Source Control', exact: true }).getAttribute('aria-selected'), 'false');
+    const commitTab = strip.getByRole('tab', { name: `${first.slice(0, 7)} · Commit details`, exact: true });
+    await commitTab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copy commit SHA' }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Copy absolute path' }).count(), 0);
+    await page.getByRole('menuitem', { name: 'Close other tabs' }).click();
+    await select(commitTab);
+    assert.equal(await strip.getByRole('tab').count(), 1);
+    await detail.getByRole('heading', { name: 'First fixture commit' }).waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(await app.evaluate(() => global.blockedPdfRequests), []);
     console.log('HISTORY LOCATION PASSED: history page, commit selection, repeated requests and file locations.');

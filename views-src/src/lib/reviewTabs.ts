@@ -1,12 +1,13 @@
 import { useReducer } from "react";
 import type { HistoryCommit } from "../components/GitHistory";
 import type { GitSelection, GitScope } from "./gitWorkspace";
+import { selectionAfterClose } from './pane';
 
 export type ReviewTab = ({ kind: "diff"; panel: boolean } & GitSelection) | { kind: "commit"; commit: HistoryCommit };
 export const reviewKey = (tab: ReviewTab) => tab.kind === "diff" ? `diff:${tab.path}` : `commit:${tab.commit.oid}`;
 
 type State = { tabs: ReviewTab[]; active: string | null };
-type Action = { type: "open"; tab: ReviewTab } | { type: "activate" | "close"; key: string } |
+type Action = { type: "open"; tab: ReviewTab } | { type: "activate"; key: string } | { type: "close"; keys: ReadonlySet<string> } |
   { type: "scope"; key: string; scope: GitScope } | { type: "document" | "clear" };
 const empty: State = { tabs: [], active: null };
 
@@ -22,11 +23,8 @@ function reducer(state: State, action: Action): State {
       return { tabs, active: key };
     }
     case "close": {
-      const i = state.tabs.findIndex(tab => reviewKey(tab) === action.key);
-      if (i < 0) return state;
-      const tabs = state.tabs.filter((_, index) => index !== i);
-      const neighbor = tabs[i] ?? tabs[i - 1];
-      return { tabs, active: state.active === action.key ? (neighbor ? reviewKey(neighbor) : null) : state.active };
+      const tabs = state.tabs.filter(tab => !action.keys.has(reviewKey(tab)));
+      return { tabs, active: selectionAfterClose(state.tabs.map(reviewKey), state.active, action.keys) };
     }
     case "scope": return { ...state, tabs: state.tabs.map(tab => tab.kind === "diff" && reviewKey(tab) === action.key ? { ...tab, scope: action.scope } : tab) };
   }

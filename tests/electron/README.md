@@ -22,6 +22,17 @@ unmerged tip and filters the complete 3,600-file list to open the last patch.
 Use `PDF_ELECTRON_DIR` and `PDF_PLAYWRIGHT_DIR` as described below to reuse
 compatible local QA dependencies. No model or remote Git account is needed.
 
+## Tab menus and file moves
+
+Run `node tests/electron/verify-menus.cjs` with the same Electron overrides as
+the scale checks. It exercises background tabs, multi-draft close and conflict
+recovery, folder hover, dragging to the root, cut/paste and same-name rejection.
+Use `--baseline` with `PDF_PLUGIN_DIR` pointing at `9bdac0f` for the old behavior.
+`PDF_EVIDENCE_DIR` saves interaction screenshots and `menu-samples.json`. The
+first of six iterations is warm-up. The `--installed` variant uses the Host
+settings above to verify the packaged plugin in a temporary Desktop profile.
+The Explorer and history-location suites also check diff and commit menus.
+
 ## Loading states
 
 `npm run verify:loading` deliberately holds individual bridge responses in a temporary profile. It checks localized tree/document skeletons, real CSS animations and reduced-motion fallback, recovery from failures, and retained data during manual and filesystem refreshes. Optional `PDF_EVIDENCE_DIR` saves the loading screenshots.

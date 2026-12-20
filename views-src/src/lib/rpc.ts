@@ -43,6 +43,7 @@ export type FileEntry = {
   name: string;
   path: string;
   isDirectory: boolean;
+  directoryId?: string;
   size?: number;
   mtimeMs: number;
   ignored: boolean;
@@ -480,6 +481,8 @@ export function failureMessage(failure: Failure, t: T): string {
       return t("errEscape");
     case "EXISTS":
       return t("errExists");
+    case 'STALE_MOVE':
+      return t('staleMove');
     case "INVALID_NAME":
       return t("errName");
     case "TOO_LARGE":
