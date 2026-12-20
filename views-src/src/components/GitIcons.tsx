@@ -17,13 +17,6 @@ export type GitIconName =
   | "push"
   | "forcePush";
 
-/**
- * Commit / branch markers for the history list. They have to survive at 8–10px,
- * so they are solid pips rather than line art: a filled dot for an ordinary
- * commit, an outline pip beside it for a merge.
- */
-export type HistoryMarkName = "commitDot" | "mergeDot";
-
 const paths: Record<GitIconName, ReactNode> = {
   branch: <><circle cx="6" cy="4" r="2" /><circle cx="6" cy="20" r="2" /><circle cx="18" cy="6" r="2" /><path d="M6 6v12M18 8c0 5-4 6-12 6" /></>,
   changes: <><path d="M4 6h10M4 12h7M4 18h10M18 9v6M15 12h6" /></>,
@@ -41,20 +34,10 @@ const paths: Record<GitIconName, ReactNode> = {
   forcePush: <><path d="M12 20V4M7 9l5-5 5 5M7 16h10" /></>,
 };
 
-const marks: Record<HistoryMarkName, ReactNode> = {
-  commitDot: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />,
-  mergeDot: <><circle cx="8" cy="12" r="5" fill="none" strokeWidth="3" /><circle cx="16" cy="12" r="5" fill="currentColor" stroke="none" /></>,
-};
-
 /** Use inside IconButton's SVG. */
 export function GitIconPath({ name }: { name: GitIconName }) { return <>{paths[name]}</>; }
 
 /** Standalone icon for labels, tabs and menus. */
 export function GitIcon({ name, size = 15 }: { name: GitIconName; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><GitIconPath name={name} /></svg>;
-}
-
-/** Commit / merge pip for the history list (decorative: the row carries the text). */
-export function HistoryMark({ name, size = 9 }: { name: HistoryMarkName; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true" focusable="false">{marks[name]}</svg>;
 }

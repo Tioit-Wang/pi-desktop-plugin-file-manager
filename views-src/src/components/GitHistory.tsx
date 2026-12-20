@@ -1,27 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { makeT, type Locale } from "../i18n";
 import { invoke } from "../lib/bridge";
 import type { Failure, RepoContext } from "../lib/rpc";
 import { IconButton } from "./IconButton";
 import { Skeleton } from './Skeleton';
-import { GitIconPath, HistoryMark } from "./GitIcons";
+import { GitIcon, GitIconPath } from "./GitIcons";
+import { CommitRail } from "./CommitRail";
+import { commitGraph } from "../lib/commitGraph";
+import { WindowList } from "./WindowList";
 import { copyText } from "../lib/clipboard";
 
-export type HistoryCommit = { oid: string; subject: string; author: string; date: string };
+export type HistoryCommit = { oid: string; subject: string; author: string; date: string; graph?: boolean };
 type Scope = RepoContext & { locale: Locale };
 type HistoryProps = Scope & { onInspect: (commit: HistoryCommit) => void; inspected: HistoryCommit | null; version: number };
-type DetailProps = Scope & { oid: string };
-type History = { ok: true; branch: string; commits: HistoryCommit[] };
+type DetailProps = Scope & { oid: string; graph?: boolean };
+type GraphCommit = HistoryCommit & { parents: string[]; refs: string[]; head: boolean };
+type History = { ok: true; branch: string; commits: GraphCommit[]; nextCursor: { revision: string; offset: number } | null };
 type Patch = { kind: "text"; text: string; truncated: boolean } | { kind: "limit" | "binary" | "mode" | "unavailable" };
 type Detail = { ok: true; commit: HistoryCommit; parent: string | null; files: { path: string; status: string }[];
-  omitted: boolean; selectedPath?: string; patch?: Patch };
+  omitted: boolean; selectedPath?: string; patch?: Patch; nextCursor: number | null };
 
-function useHistoryRequest<T extends { ok: true }>(channel: string, payload: object, version = 0) {
+function useHistoryRequest<T extends { ok: true }>(channel: string, payload: object | null, version = 0) {
   const key = JSON.stringify(payload);
   const [tick, setTick] = useState(0);
   const [result, setResult] = useState<{ key: string; version: number; data?: T; error?: Failure }>();
   const current = version + tick;
   useEffect(() => {
+    if (key === "null") return;
     let live = true;
     invoke<T | Failure>(channel, JSON.parse(key)).then(r => {
       if (live) setResult(r.ok ? { key, version: current, data: r } : { key, version: current, error: r });
@@ -29,6 +34,30 @@ function useHistoryRequest<T extends { ok: true }>(channel: string, payload: obj
     return () => { live = false; };
   }, [channel, key, current]);
   return { ...(result?.key === key && (result.data || result.version === current) ? result : {}), refresh: () => setTick(n => n + 1) };
+}
+
+function usePages<Page extends History | Detail>(channel: string, payload: object, initial: Page, automatic: boolean) {
+  const key = JSON.stringify(payload);
+  const [pages, setPages] = useState<Page[]>([initial]);
+  const [error, setError] = useState<Failure>();
+  const [loading, setLoading] = useState(automatic);
+  const cursor = pages.at(-1)?.nextCursor;
+  useEffect(() => {
+    if (!loading || !cursor) return;
+    let live = true;
+    invoke<Page | Failure>(channel, { ...JSON.parse(key), cursor }).then(result => {
+      if (!live) return;
+      if (result.ok) setPages(previous => [...previous, result]);
+      else setError(result);
+      setLoading(automatic && result.ok && !!result.nextCursor);
+    }).catch(() => {
+      if (!live) return;
+      setError({ ok: false, code: "BRIDGE", message: "" });
+      setLoading(false);
+    });
+    return () => { live = false; };
+  }, [key, channel, cursor, loading, automatic]);
+  return { pages, error, more: !!cursor, loading: !!cursor && loading, load: () => { setError(undefined); setLoading(true); } };
 }
 
 export function historyFailure(error: Failure, locale: Locale): string {
@@ -53,30 +82,64 @@ function dateLabel(date: string, locale: Locale) {
  * row only *selects* a commit; the diff itself opens as a content tab, where
  * there is room for it.
  */
-export function GitHistoryList({ workspacePath, rootPath, projectId, locale, onInspect, inspected, version }: HistoryProps) {
+export function GitHistoryList(props: HistoryProps) {
+  const { workspacePath, rootPath, projectId, locale, version } = props;
   const t = makeT(locale);
-  const zh = locale === "zh";
-  const { data, error, refresh } = useHistoryRequest<History>("fm.git.history", { workspacePath, rootPath, projectId }, version);
+  const [graph, setGraph] = useState(true);
+  const payload = { workspacePath, rootPath, projectId, paged: true, graph };
+  const request = useHistoryRequest<History>("fm.git.history", payload, version);
+  const { data, error, refresh } = request;
   return <>
-    <div className="scm-actions">
-      <span title={data?.branch}>{data?.branch || t("commitHistory")}</span>
+    <div className="scm-actions scm-graph-controls">
+      <GitIcon name="branch" size={14} />
+      <select aria-label={t("graphScope")} value={graph ? "all" : "head"} onChange={event => setGraph(event.target.value === "all")}>
+        <option value="all">{t("allBranches")}</option>
+        <option value="head">{data?.branch || t("currentBranch")}</option>
+      </select>
       <IconButton small label={t("refresh")} onClick={refresh}><GitIconPath name="refresh" /></IconButton>
     </div>
     {error ? <p role="alert">{historyFailure(error, locale)}</p> : !data ? <Skeleton kind="list" label={t('loading')} /> : !data.commits.length ? <p>{t("historyEmpty")}</p> :
-      <ul className="scm-commits">{data.commits.map(c => (
-        <li key={c.oid}>
-          <button type="button" className="scm-commit" data-selected={inspected?.oid === c.oid}
-            title={`${c.subject || (zh ? "（无标题）" : "(no subject)")}\n${c.author} · ${dateLabel(c.date, locale)}\n${c.oid}`}
-            onClick={() => onInspect(c)}>
-            <span className="scm-commit-pip" aria-hidden="true"><HistoryMark name="commitDot" /></span>
-            <span className="scm-commit-text">
-              <span className="scm-commit-subject">{c.subject || (zh ? "（无标题）" : "(no subject)")}</span>
-              <span className="scm-commit-meta"><code>{c.oid.slice(0, 7)}</code><span>{c.author}</span><span>{dateLabel(c.date, locale)}</span></span>
+      <HistoryRows key={`${request.key}:${request.version}`} {...props} initial={data} graph={graph} />}
+  </>;
+}
+
+function HistoryRows({ workspacePath, rootPath, projectId, graph, initial, locale, onInspect, inspected }: HistoryProps & { initial: History; graph: boolean }) {
+  const t = makeT(locale);
+  const { pages, error, more, loading, load } = usePages("fm.git.history", { workspacePath, rootPath, projectId, graph, paged: true }, initial, false);
+  const sentinel = useRef<HTMLButtonElement>(null);
+  const commits = useMemo(() => pages.flatMap(page => page.commits), [pages]);
+  const rows = useMemo(() => commitGraph(commits), [commits]);
+  const width = useMemo(() => rows.reduce((max, row) => Math.max(max, row.width), 1), [rows]);
+  useEffect(() => {
+    if (!sentinel.current || loading || error) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) load();
+    }, { root: sentinel.current.closest(".scm-list"), rootMargin: "220px" });
+    observer.observe(sentinel.current);
+    return () => observer.disconnect();
+  }, [more, loading, error, pages]);
+  return <>
+    <WindowList className="scm-commits" items={commits} height={48}>{(commit, index) => {
+      const subject = commit.subject || (locale === "zh" ? "（无标题）" : "(no subject)");
+      const merge = commit.parents.length > 1 ? t("mergeParents", { count: commit.parents.length }) : "";
+      const refs = commit.head ? [initial.branch, ...commit.refs.filter(name => name !== initial.branch)] : commit.refs;
+      const title = [subject, refs.join(", "), merge, `${commit.author} · ${dateLabel(commit.date, locale)}`, commit.oid].filter(Boolean).join("\n");
+      return <li key={commit.oid}>
+        <button type="button" className="scm-commit" data-selected={inspected?.oid === commit.oid}
+          title={title} aria-label={title} onClick={() => onInspect({ ...commit, graph })}>
+          <CommitRail row={rows[index]} width={width} head={commit.head} />
+          <span className="scm-commit-text">
+            <span className="scm-commit-subject">{subject}</span>
+            <span className="scm-commit-meta">
+              {refs.length > 0 && <span className="scm-ref" data-head={commit.head}><GitIcon name="branch" size={11} /><span>{refs[0]}</span>{refs.length > 1 && <b>+{refs.length - 1}</b>}</span>}
+              <code>{commit.oid.slice(0, 7)}</code><span>{commit.author}</span><time dateTime={commit.date}>{commit.date.slice(0, 10)}</time>
             </span>
-          </button>
-        </li>
-      ))}</ul>}
-    {data && <p className="scm-footnote">{t("historyFooter")}</p>}
+          </span>
+        </button>
+      </li>;
+    }}</WindowList>
+    {error && <p role="alert">{historyFailure(error, locale)}</p>}
+    {more && <button type="button" className="fm-tbtn scm-more" ref={sentinel} disabled={loading} onClick={load}>{loading ? t("loading") : error ? t("retry") : t("olderCommits")}</button>}
   </>;
 }
 
@@ -87,18 +150,31 @@ export function GitHistoryList({ workspacePath, rootPath, projectId, locale, onI
  * the diff.
  */
 export function GitCommitDetail(props: DetailProps) {
-  return <Commit key={JSON.stringify([props.workspacePath, props.rootPath, props.projectId, props.oid])} {...props} />;
+  return <Commit key={JSON.stringify([props.workspacePath, props.rootPath, props.projectId, props.oid, props.graph])} {...props} />;
 }
 
-function Commit({ workspacePath, rootPath, projectId, locale, oid }: DetailProps) {
+function Commit({ locale, ...scope }: DetailProps) {
+  const t = makeT(locale);
+  const { data, error, refresh } = useHistoryRequest<Detail>("fm.git.commitDetail", { ...scope, paged: true });
+  if (error) return <div className="scm-guide"><p role="alert">{historyFailure(error, locale)}</p><button type="button" className="scm-primary" onClick={refresh}>{t("refresh")}</button></div>;
+  if (!data) return <Skeleton kind="diff" label={t('loading')} />;
+  return <CommitFiles initial={data} locale={locale} {...scope} />;
+}
+
+function CommitFiles({ locale, initial, ...scope }: DetailProps & { initial: Detail }) {
+  const { oid } = scope;
   const [path, selectPath] = useState<string>();
+  const [filter, setFilter] = useState("");
   const [copied, setCopied] = useState(false);
   const zh = locale === "zh";
   const t = makeT(locale);
-  const { data, error, refresh } = useHistoryRequest<Detail>("fm.git.commitDetail", { workspacePath, rootPath, projectId, oid, path });
-  if (error) return <div className="scm-guide"><p role="alert">{historyFailure(error, locale)}</p><button type="button" className="scm-primary" onClick={refresh}>{t("refresh")}</button></div>;
-  if (!data) return <Skeleton kind="diff" label={t('loading')} />;
-  const { commit, files, omitted, selectedPath, patch } = data;
+  const { pages, error, loading, load } = usePages("fm.git.commitDetail", { ...scope, paged: true }, initial, true);
+  const { commit, parent } = initial;
+  const files = useMemo(() => pages.flatMap(page => page.files), [pages]);
+  const visible = useMemo(() => files.filter(file => file.path.toLowerCase().includes(filter.trim().toLowerCase())), [filter, files]);
+  const selectedPath = path ?? initial.selectedPath ?? files[0]?.path;
+  const selection = useHistoryRequest<Detail>("fm.git.commitDetail", selectedPath && (path || !initial.selectedPath) ? { ...scope, path: selectedPath, patchOnly: true } : null);
+  const patch = path || !initial.selectedPath ? selection.data?.patch : initial.patch;
   const copySha = async () => {
     if (await copyText(oid)) { setCopied(true); window.setTimeout(() => setCopied(false), 1200); }
   };
@@ -110,28 +186,40 @@ function Commit({ workspacePath, rootPath, projectId, locale, oid }: DetailProps
           <span>{commit.author}</span>
           <time dateTime={commit.date}>{dateLabel(commit.date, locale)}</time>
           <code title={oid}>{oid.slice(0, 8)}</code>
-          {data.parent ? <span>{t("compareWithParent", { parent: data.parent.slice(0, 7) })}</span> : <span>{t("initialCommit")}</span>}
+          {parent ? <span>{t("compareWithParent", { parent: parent.slice(0, 7) })}</span> : <span>{t("initialCommit")}</span>}
         </span>
       </div>
-      <button type="button" className="fm-tbtn" onClick={() => void copySha()} title={oid}>{copied ? "✓" : t("copySha")}</button>
+      <button type="button" className="fm-tbtn scm-copy" onClick={() => void copySha()} title={oid} aria-label={t("copySha")}>
+        {copied ? "✓" : <><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2" /><path d="M3 11H2V2h9v1" /></svg><span>{t("copySha")}</span></>}
+      </button>
     </header>
-    {omitted && <p role="status" className="scm-note">{t("diffOmitted")}</p>}
+    {pages.some(page => page.omitted) && <p role="status" className="scm-note">{t("diffOmitted")}</p>}
+    {error && <p role="alert" className="scm-note">{historyFailure(error, locale)} <button onClick={load}>{t("retry")}</button></p>}
     <div className="scm-commit-body">
       <nav className="scm-commit-files" aria-label={t("commitFilesTitle")}>
-        <p className="scm-group-caption">{t("commitFilesTitle")}<span className="scm-count">{files.length}</span></p>
-        {files.length ? <ul>{files.map(f => (
+        <div className="scm-file-filter">
+          <p className="scm-group-caption">{t("commitFilesTitle")}<span className="scm-count">{filter ? `${visible.length} / ` : ""}{files.length}</span></p>
+          {(files.length > 20 || loading) && <input type="search" placeholder={t("filterFiles")} aria-label={t("filterFiles")} value={filter} onChange={event => {
+            event.currentTarget.closest("nav")!.scrollTop = 0;
+            setFilter(event.target.value);
+          }} />}
+          {loading && <span role="status">{t("loading")}</span>}
+        </div>
+        {visible.length ? <WindowList items={visible} height={26}>{f => (
           <li key={f.path}>
-            <button type="button" data-selected={(selectedPath ?? files[0].path) === f.path} title={f.path} onClick={() => selectPath(f.path)}>
-              <span className="scm-commit-status">{f.status}</span>
+            <button type="button" data-selected={selectedPath === f.path} title={f.path} onClick={() => selectPath(f.path)}>
+              <span className="scm-commit-status" data-status={f.status}>{f.status}</span>
               <span className="scm-name">{f.path.split("/").pop()}</span>
               <small>{f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : ""}</small>
             </button>
           </li>
-        ))}</ul> : <p className="scm-note">{t("noFileChanges")}</p>}
+        )}</WindowList> : !loading && <p className="scm-note">{t(filter ? "filterEmpty" : "noFileChanges")}</p>}
       </nav>
-      <div className="scm-commit-patch">
-        {patch?.kind === "text" ? <>
-          <pre tabIndex={0} aria-label={zh ? "文件差异" : "File diff"}>{patch.text}</pre>
+      <div className="scm-commit-patch" key={selectedPath}>
+        {selectedPath && <div className="scm-patch-path" title={selectedPath}>{selectedPath}</div>}
+        {selection.error ? <p role="alert">{historyFailure(selection.error, locale)} <button onClick={selection.refresh}>{t("retry")}</button></p> :
+          !patch && selectedPath ? <Skeleton kind="diff" label={t("loading")} /> : patch?.kind === "text" ? <>
+          <PatchText text={patch.text} locale={locale} />
           {patch.truncated && <p className="scm-note">{t("diffPreviewTruncated")}</p>}
         </> : patch ? <p className="scm-note">{({
           binary: t("binaryNoDiff"),
@@ -142,4 +230,21 @@ function Commit({ workspacePath, rootPath, projectId, locale, oid }: DetailProps
       </div>
     </div>
   </article>;
+}
+
+function PatchText({ text, locale }: { text: string; locale: Locale }) {
+  const t = makeT(locale);
+  const lines = useMemo(() => text.split("\n"), [text]);
+  const [page, setPage] = useState(0);
+  const size = 1500;
+  const count = Math.ceil(lines.length / size);
+  return <>
+    {count > 1 && <div className="scm-patch-pages">
+      <button type="button" className="fm-tbtn" disabled={!page} aria-label={t("prevPage")} onClick={() => setPage(page - 1)}>‹</button>
+      <span role="status">{t("pageOf", { page: page + 1, count })}</span>
+      <button type="button" className="fm-tbtn" disabled={page + 1 === count} aria-label={t("nextPage")} onClick={() => setPage(page + 1)}>›</button>
+    </div>}
+    <pre tabIndex={0} aria-label={locale === "zh" ? "文件差异" : "File diff"}>{lines.slice(page * size, (page + 1) * size).map((line, index) =>
+      <span key={index} data-kind={line[0]}>{line}{"\n"}</span>)}</pre>
+  </>;
 }

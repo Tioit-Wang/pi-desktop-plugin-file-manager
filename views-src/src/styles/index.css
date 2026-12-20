@@ -360,6 +360,10 @@ input:focus-visible {
             中等字重，即使鼠标移开也保持。
    用 data-selected 而不是 :hover 覆盖，避免悬停时把选中态盖掉。 */
 
+ul[data-count] > * { height: var(--window-height, auto); }
+.fm-tree-window { margin: 0; padding: 0; }
+.fm-tree-window[style] > div { overflow: hidden; }
+
 .tree-row {
   display: flex;
   width: 100%;
@@ -1990,8 +1994,10 @@ button.fm-rootchip:focus-visible {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: auto;
   padding: 2px 0;
 }
+.fm-search-results ul { flex: none; list-style: none; padding: 0; margin: 0; }
 
 .fm-search-hit {
   display: flex;
@@ -2424,6 +2430,11 @@ button.fm-rootchip:focus-visible {
   color: var(--fg);
 }
 
+@container sidebar (min-width: 241px) and (max-width: 330px) {
+  .scm-segments button { padding-inline: 2px; gap: 3px; }
+  .scm-segments button:has(.fm-seg-detail) svg { display: none; }
+}
+
 .scm-segments button[aria-selected="true"] {
   background: var(--surface-active);
   box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -2473,9 +2484,11 @@ button.fm-rootchip:focus-visible {
 
 .scm-commit {
   display: flex;
+  align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 4px 5px;
+  height: 48px;
+  padding: 0 5px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -2492,12 +2505,31 @@ button.fm-rootchip:focus-visible {
   box-shadow: inset 2px 0 var(--secondary);
 }
 
-.scm-commit-pip {
-  flex: none;
-  width: 12px;
-  padding-top: 4px;
-  color: var(--git-modified);
+.scm-graph-controls, .scm-file-filter { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.scm-graph-controls { gap: 5px; padding-block: 4px; }
+.scm-graph-controls select { flex: 1; min-width: 0; padding: 3px; border-radius: 4px; color: var(--secondary); background: var(--surface-raised); font-size: var(--fm-type-sm); }
+.scm-rail { flex: none; max-width: 42%; }
+.scm-commit .scm-commit-meta { flex-wrap: nowrap; color: var(--muted); white-space: nowrap; margin-top: 2px; }
+.scm-commit-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scm-commit-meta .scm-ref { display: inline-flex; align-items: center; gap: 2px; max-width: 56%; padding: 0 4px; border-radius: 4px; color: var(--git-conflicted); background: color-mix(in oklab, currentColor 12%, transparent); }
+.scm-ref svg { flex: none; }
+.scm-ref > span { overflow: hidden; text-overflow: ellipsis; }
+.scm-ref b { flex: none; font-weight: 500; }
+.scm-commit-meta .scm-ref[data-head="true"] { color: var(--git-renamed); }
+.scm-commit .scm-commit-meta time { margin-inline-start: auto; }
+.scm-commit-title .scm-commit-meta { color: var(--secondary); font-size: var(--fm-type-sm); gap: 8px; }
+.scm-graph-controls select { text-overflow: ellipsis; }
+@container sidebar (max-width: 320px) {
+  .scm-commit-meta:has(.scm-ref) code + span { display: none; }
 }
+@container sidebar (max-width: 250px) {
+  .scm-commit .scm-commit-meta time { display: none; }
+  .scm-graph-controls > svg { display: none; }
+  .scm-graph-controls { padding-inline: 0; gap: 1px; }
+  .scm-commit-meta .scm-ref { max-width: 65%; }
+}
+.scm-more { width: 100%; justify-content: center; }
+.scm-file-filter .scm-more { margin-bottom: 5px; }
 
 .scm-commit-text {
   display: flex;
@@ -2529,13 +2561,6 @@ button.fm-rootchip:focus-visible {
   font-size: var(--fm-type-2xs);
   line-height: 1;
   font-family: var(--mono);
-}
-
-.scm-footnote {
-  margin: 6px 0 0;
-  padding: 0 5px;
-  color: var(--faint);
-  font-size: var(--fm-type-xs);
 }
 
 .scm-note {
@@ -2584,8 +2609,9 @@ button.fm-rootchip:focus-visible {
   gap: 3px;
 }
 
-.scm-commit-title strong {
+.scm-commit-title h2 {
   font-size: var(--fm-type-md);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -2609,6 +2635,10 @@ button.fm-rootchip:focus-visible {
   padding: 0;
   list-style: none;
 }
+.scm-file-filter { padding-bottom: 5px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--fm-type-sm); }
+.scm-file-filter input { width: 100%; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-raised); padding: 4px 6px; color: var(--fg); }
+.scm-file-filter .scm-group-caption { flex-wrap: wrap; }
+.scm-file-filter .scm-count { margin-inline-start: auto; }
 
 .scm-commit-files button {
   display: flex;
@@ -2636,7 +2666,7 @@ button.fm-rootchip:focus-visible {
 .scm-commit-files small {
   flex: 0 3 auto;
   overflow: hidden;
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fm-type-2xs);
   line-height: 1;
   font-family: var(--mono);
@@ -2656,14 +2686,38 @@ button.fm-rootchip:focus-visible {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 8px 12px 20px;
+  padding-bottom: 20px;
 }
+
+.scm-commit-status[data-status="A"] { color: var(--git-added); }
+.scm-patch-pages { position: sticky; top: 0; left: 0; display: flex; gap: 6px; align-items: center; padding: 4px 7px; background: var(--surface); color: var(--secondary); font-size: var(--fm-type-sm); }
+.scm-commit-status[data-status="D"] { color: var(--git-deleted); }
+.scm-patch-path { padding: 8px 12px; position: sticky; left: 0; font: var(--fm-type-sm)/1.6 var(--mono); color: var(--secondary); overflow-wrap: anywhere; }
+.scm-commit-patch pre span { display: block; min-width: 100%; padding-inline: 12px; }
+.scm-commit-patch [data-kind="+"] { color: var(--git-added); background: color-mix(in oklab, currentColor 9%, transparent); }
+.scm-commit-patch [data-kind="-"] { color: var(--git-deleted); background: color-mix(in oklab, currentColor 9%, transparent); }
+.scm-commit-patch [data-kind="@"] { color: var(--git-renamed); background: color-mix(in oklab, currentColor 9%, transparent); }
 
 .scm-commit-patch pre {
   margin: 0;
+  width: max-content;
+  min-width: 100%;
   color: var(--secondary);
   font: 11.5px/1.6 var(--mono);
   white-space: pre;
+}
+
+@container content (max-width: 460px) {
+  .scm-commit-body { flex-direction: column; }
+  .scm-commit-head { padding: 8px; gap: 4px; }
+  .scm-commit-title h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .scm-commit-title .scm-commit-meta { flex-wrap: nowrap; }
+  .scm-commit-title .scm-commit-meta time, .scm-commit-title .scm-commit-meta span:last-child, .scm-copy span { display: none; }
+  .scm-commit-files { width: 100%; max-width: none; max-height: 44%; border-right: 0; border-bottom: 1px solid var(--border-strong); }
+  .scm-file-filter .scm-group-caption { padding-inline: 2px; letter-spacing: 0; }
+  .scm-file-filter .scm-count { flex: none; white-space: nowrap; }
+  .scm-commit-patch pre { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .scm-patch-path, .scm-commit-patch pre span { padding-inline: 7px; }
 }
 
 /* ── 状态栏 ───────────────────────────────────────────────────────────────── */

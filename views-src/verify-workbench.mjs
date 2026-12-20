@@ -29,6 +29,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ActivityRail, StatusBar, ContentBar, Segmented } from ${JSON.stringify(join(here, "src/components/Workbench.tsx"))};
 import { sidebarBounds, sidebarDragWidth, sidebarKeyDelta } from ${JSON.stringify(join(here, "src/lib/sidebarSize.ts"))};
 import { makeT, COPY_TABLES } from ${JSON.stringify(join(here, "src/i18n.ts"))};
+export { commitGraph } from ${JSON.stringify(join(here, "src/lib/commitGraph.ts"))};
 export { COPY_TABLES, sidebarBounds, sidebarDragWidth, sidebarKeyDelta };
 const t = makeT("en");
 export function rail(props) {
@@ -65,6 +66,21 @@ export { t };
     outfile: output,
   });
   const api = createRequire(import.meta.url)(output);
+  const history = [
+    { oid: "merge", parents: ["main", "side", "other"] },
+    { oid: "other", parents: ["base"] },
+    { oid: "side", parents: ["base"] },
+    { oid: "main", parents: ["base"] },
+    { oid: "base", parents: [] },
+    { oid: "unrelated", parents: [] },
+  ];
+  const graph = api.commitGraph(history);
+  assert.deepEqual(api.commitGraph(history.slice(0, 3)), graph.slice(0, 3));
+  assert.deepEqual(graph[0].edges.map(edge => edge.to), [graph[3].lane, graph[2].lane, graph[1].lane]);
+  assert.equal(new Set(graph[0].edges.map(edge => edge.to)).size, 3);
+  for (const row of graph.slice(1, 4)) assert.equal(row.edges[0].to, graph[4].lane);
+  assert.equal(graph[4].edges.length, 0);
+  assert.equal(graph[5].incoming, false);
 
   // ── 1. 活动栏：三个视图 + 一条可折叠侧栏 ────────────────────────────────
   const rail = api.rail();

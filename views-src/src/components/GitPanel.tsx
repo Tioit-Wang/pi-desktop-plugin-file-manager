@@ -11,6 +11,7 @@ import { GitIcon, GitIconPath } from "./GitIcons";
 import { IconButton } from "./IconButton";
 import { Segmented, segmentId } from "./Workbench";
 import { Skeleton } from "./Skeleton";
+import { WindowList } from "./WindowList";
 
 export type GitSegment = "changes" | "history" | "branches";
 const segmentPanel = "fm-scm-segment";
@@ -76,7 +77,7 @@ export function GitPanel({ git, context, segment, onSegment, selection, onSelect
     {failure && <p className="scm-note scm-error" role="alert">{gitOperationError(failure, t)}</p>}
     <div className="scm-list" id={segmentPanel} role="tabpanel" aria-labelledby={segmentId(segmentPanel, segment)}>
       {segment === "history" ? <GitHistoryList {...context} locale={locale} onInspect={onInspect} inspected={inspected} version={git.refsVersion} /> :
-        segment === "branches" ? <Branches branch={branch} snapshot={snapshot} loading={refreshing} t={t} /> : <>
+        segment === "branches" ? <Branches branch={branch} snapshot={snapshot} loading={refreshing} t={t} onGraph={() => onSegment("history")} /> : <>
           <p role="status" className="empty:hidden">{operation ? t("gitBusyStatus") : outcome?.operation === "commit" && !outcome.error ? t("committedLocally") : ""}</p>
           {!snapshot && refreshing && <Skeleton kind="list" label={t("loading")} />}
           {snapshot && <>
@@ -98,15 +99,21 @@ export function GitPanel({ git, context, segment, onSegment, selection, onSelect
   </section>;
 }
 
-function Branches({ branch, snapshot, loading, t }: { branch: string; snapshot: GitWorkspace["snapshot"]; loading: boolean; t: T }) {
+function Branches({ branch, snapshot, loading, t, onGraph }: { branch: string; snapshot: GitWorkspace["snapshot"]; loading: boolean; t: T; onGraph: () => void }) {
+  const [filter, setFilter] = useState("");
   if (!snapshot && loading) return <Skeleton kind="list" label={t("loading")} />;
   const names = snapshot?.branches ?? [];
   const branches = branch !== "HEAD" ? [branch, ...names.filter(name => name !== branch)] : names;
+  const matches = branches.filter(name => name.toLowerCase().includes(filter.trim().toLowerCase()));
   return <>
-    {branches.length ? <ul className="scm-branches">{branches.map(name => <li key={name} aria-current={name === branch ? "true" : undefined}>
+    <div className="scm-file-filter">
+      <button type="button" className="fm-tbtn scm-more" onClick={onGraph}><GitIcon name="branch" size={13} />{t("graphScope")}</button>
+      {branches.length > 12 && <input type="search" aria-label={t("filterBranches")} placeholder={t("filterBranches")} value={filter}
+        onChange={event => { setFilter(event.target.value); event.currentTarget.closest(".scm-list")!.scrollTop = 0; }} />}
+    </div>
+    {matches.length ? <WindowList className="scm-branches" items={matches} height={30}>{name => <li key={name} aria-current={name === branch ? "true" : undefined}>
       <GitIcon name="branch" size={13} /><span className="scm-name" title={name}>{name}</span>{name === branch && <small>{t("currentBranch")}</small>}
-    </li>)}</ul> : <p>{t("branchesEmpty")}</p>}
-    {snapshot?.branchesTruncated && <p>{t("gitBranchesTruncated")}</p>}
+    </li>}</WindowList> : <p>{t(filter ? "filterEmpty" : "branchesEmpty")}</p>}
     <p>{t("gitBranchInTerminal")}</p>
   </>;
 }
@@ -126,7 +133,7 @@ function ChangeGroup({ title, rows, scope, git, selection, onSelect, refreshing,
       <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
       <span>{title}</span><span className="scm-count">{rows.length}</span>
     </button></h3>
-    {open && <ul>{rows.map(entry => {
+    {open && <WindowList items={rows} height={26}>{entry => {
       const name = baseNameOf(entry.path);
       const code = staged ? entry.index : entry.worktree;
       const conflicted = entry.status === "conflicted";
@@ -141,7 +148,7 @@ function ChangeGroup({ title, rows, scope, git, selection, onSelect, refreshing,
           disabled={refreshing || conflicted} onClick={() => git.index(action, entry.path)}><GitIconPath name={action} /></IconButton>
         <span className="scm-status" title={code === "?" ? t("gitUntracked") : code}>{code}</span>
       </li>;
-    })}</ul>}
+    }}</WindowList>}
   </section>;
 }
 
