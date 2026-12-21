@@ -3,12 +3,13 @@ import type { Base } from "../lib/appearance";
 import type { Locale, T } from "../i18n";
 import { invoke, on } from "../lib/bridge";
 import { fileKey, indexArtifacts, type Artifact, type ArtifactPage } from "../lib/sessionArtifacts";
-import { artifactStatus, buildArtifactTree, type ArtifactTreeContext } from "../lib/artifactTree";
+import { artifactStatus, artifactTreeCollapseKeys, buildArtifactTree, type ArtifactTreeContext } from "../lib/artifactTree";
 import { IconButton } from "./IconButton";
 import { GitIconPath } from "./GitIcons";
 import { Segmented, segmentId } from "./Workbench";
 import { Skeleton } from "./Skeleton";
 import { ArtifactTree } from "./ArtifactTree";
+import { ArtifactList } from "./ArtifactList";
 import { ArtifactContent } from "./ArtifactPreview";
 import "../styles/artifacts.css";
 
@@ -30,6 +31,7 @@ type Props = {
 };
 
 type Selection = { sessionId: string } | null;
+type ArtifactLayout = "tree" | "list";
 
 function BoxGlyph() {
   return (
@@ -106,13 +108,16 @@ function ArtifactStatusFrame(props: Props & { message: string }) {
   );
 }
 
-function History({ sessionId, ...props }: Props & { sessionId: string }) {
+type HistoryProps = Props & { sessionId: string; layout: ArtifactLayout; onLayout: (layout: ArtifactLayout) => void };
+
+function History({ sessionId, layout, onLayout, ...props }: HistoryProps) {
   const { t, locale, base, sidebarOpen, sidebar } = props;
   const [recent, setRecent] = useState(0);
   const [byTurn, setByTurn] = useState(false);
   const [page, setPage] = useState<ArtifactPage>();
   const [selected, setSelected] = useState("");
   const [collapsedTurns, setCollapsedTurns] = useState<Set<number>>(new Set());
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -189,6 +194,31 @@ function History({ sessionId, ...props }: Props & { sessionId: string }) {
     return groups;
   }, [rows]);
 
+  const fileTree = buildArtifactTree(rows, treeContext);
+  const turnTrees = turns.map(group => ({ group, tree: buildArtifactTree(group.items, treeContext) }));
+  const collapseKeys = byTurn
+    ? turnTrees.flatMap(({ group, tree }) => artifactTreeCollapseKeys(tree, `turn:${group.turn}`))
+    : artifactTreeCollapseKeys(fileTree, "file");
+  const allExpanded = collapseKeys.every(key => !collapsedKeys.has(key)) &&
+    (!byTurn || turns.every(group => !collapsedTurns.has(group.turn)));
+  const canToggleAll = collapseKeys.length > 0 || (byTurn && turns.length > 0);
+  const collapseAll = () => {
+    setCollapsedKeys(new Set(collapseKeys));
+    if (byTurn) setCollapsedTurns(new Set(turns.map(group => group.turn)));
+  };
+  const expandAll = () => {
+    setCollapsedKeys(new Set());
+    setCollapsedTurns(new Set());
+  };
+  const toggleKey = (key: string) => {
+    setCollapsedKeys(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const select = (entry: Artifact) => setSelected(entry.versionId);
 
   const sidebarBody = (
@@ -196,7 +226,42 @@ function History({ sessionId, ...props }: Props & { sessionId: string }) {
       <div className="fm-side-head">
         <span className="fm-side-title">{t("viewArtifacts")}</span>
         <span className="fm-side-actions">
-          <IconButton small label={t("refresh")} disabled={loading} onClick={() => setRefresh(value => value + 1)}>
+          {layout === "tree" && (
+            <IconButton
+              small
+              className="art-expand-toggle"
+              label={t(allExpanded ? "collapseAll" : "expandAll")}
+              disabled={!canToggleAll}
+              onClick={allExpanded ? collapseAll : expandAll}
+            >
+              {allExpanded ? (
+                <><path d="m7 5 5 5 5-5" /><path d="m7 19 5-5 5 5" /></>
+              ) : (
+                <><path d="m7 9 5-5 5 5" /><path d="m7 15 5 5 5-5" /></>
+              )}
+            </IconButton>
+          )}
+          <span className="art-layout-switch" role="group" aria-label={t("artifactLayout")}>
+            <IconButton
+              small
+              className="art-layout-tree"
+              label={t("artifactTreeView")}
+              active={layout === "tree"}
+              onClick={() => onLayout("tree")}
+            >
+              <path d="M21 12h-8M21 6H8M21 18h-8M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3" />
+            </IconButton>
+            <IconButton
+              small
+              className="art-layout-list"
+              label={t("artifactListView")}
+              active={layout === "list"}
+              onClick={() => onLayout("list")}
+            >
+              <path d="M8 6h12M8 12h12M8 18h12" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" />
+            </IconButton>
+          </span>
+          <IconButton small className="art-refresh" label={t("refresh")} disabled={loading} onClick={() => setRefresh(value => value + 1)}>
             <GitIconPath name="refresh" />
           </IconButton>
         </span>
@@ -248,7 +313,7 @@ function History({ sessionId, ...props }: Props & { sessionId: string }) {
           ) : !rows.length ? (
             <p className="scm-guide" role="status">{t(recent ? "artifactEmptyRecent" : "artifactEmpty")}</p>
           ) : byTurn ? (
-            turns.map(group => {
+            turnTrees.map(({ group, tree }) => {
               const collapsed = collapsedTurns.has(group.turn);
               const label = t("artifactRound", { count: group.turn });
               return (
@@ -268,28 +333,54 @@ function History({ sessionId, ...props }: Props & { sessionId: string }) {
                       <span className="scm-count">{group.items.length}</span>
                     </button>
                   </h3>
-                  {!collapsed && (
+                  {!collapsed && (layout === "tree" ? (
                     <ArtifactTree
                       key={`turn:${sessionId}:${group.turn}`}
                       t={t}
-                      tree={buildArtifactTree(group.items, treeContext)}
+                      tree={tree}
                       scope={`turn:${group.turn}`}
+                      statusOf={statusOf}
+                      activeFileKey={item ? fileKey(item) : null}
+                      activeVersionId={item?.versionId}
+                      matchByFile={false}
+                      collapsed={collapsedKeys}
+                      onToggle={toggleKey}
+                      onSelect={select}
+                    />
+                  ) : (
+                    <ArtifactList
+                      key={`turn-list:${sessionId}:${group.turn}`}
+                      t={t}
+                      tree={tree}
                       statusOf={statusOf}
                       activeFileKey={item ? fileKey(item) : null}
                       activeVersionId={item?.versionId}
                       matchByFile={false}
                       onSelect={select}
                     />
-                  )}
+                  ))}
                 </section>
               );
             })
-          ) : (
+          ) : layout === "tree" ? (
             <ArtifactTree
               key={`file:${sessionId}`}
               t={t}
-              tree={buildArtifactTree(rows, treeContext)}
+              tree={fileTree}
               scope="file"
+              statusOf={statusOf}
+              activeFileKey={item ? fileKey(item) : null}
+              activeVersionId={item?.versionId}
+              matchByFile
+              collapsed={collapsedKeys}
+              onToggle={toggleKey}
+              onSelect={select}
+            />
+          ) : (
+            <ArtifactList
+              key={`file-list:${sessionId}`}
+              t={t}
+              tree={fileTree}
               statusOf={statusOf}
               activeFileKey={item ? fileKey(item) : null}
               activeVersionId={item?.versionId}
@@ -347,6 +438,7 @@ function History({ sessionId, ...props }: Props & { sessionId: string }) {
 export function SessionArtifacts(props: Props) {
   const [session, setSession] = useState<Selection>();
   const [unsupported, setUnsupported] = useState(false);
+  const [layout, setLayout] = useState<ArtifactLayout>("tree");
 
   useEffect(() => {
     if (props.remoteReadOnly) return;
@@ -374,5 +466,5 @@ export function SessionArtifacts(props: Props) {
       />
     );
   }
-  return <History key={session.sessionId} sessionId={session.sessionId} {...props} />;
+  return <History key={session.sessionId} sessionId={session.sessionId} layout={layout} onLayout={setLayout} {...props} />;
 }

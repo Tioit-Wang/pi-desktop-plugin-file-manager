@@ -20,14 +20,15 @@ const entry = join(temp, "entry.tsx");
 writeFileSync(entry, `
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildArtifactTree, artifactStatus } from ${JSON.stringify(join(here, "src/lib/artifactTree.ts"))};
+import { buildArtifactTree, artifactStatus, artifactTreeCollapseKeys, flattenArtifactTree } from ${JSON.stringify(join(here, "src/lib/artifactTree.ts"))};
 import { decodePreview, mimeFromPath, compareLines, indexArtifacts, fileKey } from ${JSON.stringify(join(here, "src/lib/sessionArtifacts.ts"))};
 import { ArtifactTree } from ${JSON.stringify(join(here, "src/components/ArtifactTree.tsx"))};
+import { ArtifactList } from ${JSON.stringify(join(here, "src/components/ArtifactList.tsx"))};
 import { ArtifactContent } from ${JSON.stringify(join(here, "src/components/ArtifactPreview.tsx"))};
 import { SessionArtifacts } from ${JSON.stringify(join(here, "src/components/SessionArtifacts.tsx"))};
 import { makeT } from ${JSON.stringify(join(here, "src/i18n.ts"))};
 
-export { buildArtifactTree, artifactStatus, decodePreview, mimeFromPath, compareLines, indexArtifacts, fileKey };
+export { buildArtifactTree, artifactStatus, artifactTreeCollapseKeys, flattenArtifactTree, decodePreview, mimeFromPath, compareLines, indexArtifacts, fileKey };
 const sampleItem = {
   versionId: "v1", revision: 2, turnNumber: 1, source: "native",
   path: "C:\\\\Work\\\\project\\\\src\\\\a.ts", outcome: "completed", createdAt: 1, size: 12, unavailable: null,
@@ -36,6 +37,19 @@ export function renderTree(tree, options = {}) {
   const t = makeT("en");
   return renderToStaticMarkup(React.createElement(ArtifactTree, {
     t, tree, scope: "test",
+    statusOf: options.statusOf ?? (item => artifactStatus([], item)),
+    activeFileKey: options.activeFileKey ?? null,
+    activeVersionId: options.activeVersionId,
+    matchByFile: options.matchByFile ?? true,
+    collapsed: options.collapsed ?? new Set(),
+    onToggle() {},
+    onSelect() {},
+  }));
+}
+export function renderList(tree, options = {}) {
+  const t = makeT("en");
+  return renderToStaticMarkup(React.createElement(ArtifactList, {
+    t, tree,
     statusOf: options.statusOf ?? (item => artifactStatus([], item)),
     activeFileKey: options.activeFileKey ?? null,
     activeVersionId: options.activeVersionId,
@@ -120,6 +134,25 @@ try {
   check(!insideHtml.includes("art-tree-root-toggle"), "flat tree omits root toggle rows");
   check(!/File change|Command output|Presented|Turn \\d/.test(insideHtml),
     "tree rows omit source, outcome and turn text");
+  const insideKeys = api.artifactTreeCollapseKeys(insideTree, "test");
+  check(insideKeys.includes("test:current:src") && insideKeys.includes("test:current:docs"),
+    "folder collapse keys include every folder", JSON.stringify(insideKeys));
+  check(!insideKeys.some(key => key.includes(":root:")), "rootless tree has no root collapse key");
+  const collapsedHtml = api.renderTree(insideTree, { collapsed: new Set(["test:current:src"]) });
+  check(collapsedHtml.includes('aria-expanded="false"') && !collapsedHtml.includes("a.ts"),
+    "collapsed folder hides its files");
+  const flatInside = api.flattenArtifactTree(insideTree);
+  check(JSON.stringify(flatInside.map(entry => entry.path)) === JSON.stringify(["docs/b.md", "src/a.ts"]),
+    "flattened list keeps relative folder paths", JSON.stringify(flatInside.map(entry => entry.path)));
+  const listHtml = api.renderList(insideTree);
+  check(listHtml.includes('data-artifact-layout="list"') && listHtml.includes("art-list-file"),
+    "list view renders flat file rows");
+  check(listHtml.includes("docs/b.md") && listHtml.includes("src/a.ts"),
+    "list rows show relative paths");
+  check(!listHtml.includes("art-tree-folder") && !listHtml.includes('role="tree"'),
+    "list view does not render tree containers");
+  const activeList = api.renderList(insideTree, { activeFileKey: api.fileKey(inside[0]) });
+  check(activeList.includes('data-selected="true"'), "list highlights the active file");
 
   // ── 2. A file outside the current directory: both roots are rendered ─────────
   const outside = artifact("C:\\\\Work\\\\project2\\\\src\\\\c.ts", "c1", 3, 1);
@@ -134,6 +167,16 @@ try {
   const outsideHtml = api.renderTree(outsideTree);
   check(outsideHtml.includes("art-tree-root-toggle"), "rooted tree renders root toggles");
   check(outsideHtml.includes(">project2<") && outsideHtml.includes(">project<"), "both root labels are visible");
+  const outsideKeys = api.artifactTreeCollapseKeys(outsideTree, "test");
+  check(outsideKeys.some(key => key.startsWith("test:root:")), "rooted tree exposes root collapse keys");
+  const flatOutside = api.flattenArtifactTree(outsideTree);
+  check(flatOutside.some(entry => entry.path === "project2/src/c.ts"),
+    "flattened list prefixes external root names", JSON.stringify(flatOutside.map(entry => entry.path)));
+  const outsideList = api.renderList(outsideTree);
+  check(outsideList.includes("project2/src/c.ts"), "rooted list shows root-qualified paths");
+  const allCollapsed = api.renderTree(outsideTree, { collapsed: new Set(outsideKeys) });
+  check(!allCollapsed.includes("c.ts") && !allCollapsed.includes("a.ts"),
+    "collapsing every key hides all nested files");
 
   // ── 3. Another workspace root is labelled from workspace metadata ────────────
   const rootsContext = {
@@ -168,6 +211,8 @@ try {
     statusOf: item => api.artifactStatus([newer, older], item),
   });
   check(statusHtml.includes('aria-label="Added"'), "tree file row announces A status");
+  const statusList = api.renderList(statusTree, { statusOf: item => api.artifactStatus([newer, older], item) });
+  check(statusList.includes('aria-label="Added"'), "list file row announces A status");
 
   // ── 7. Byte previews decode safely without treating untrusted bytes as HTML ──
   const text = api.decodePreview(Buffer.from("# 标题\\n正文").toString("base64"), "docs/a.md");

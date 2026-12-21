@@ -1,5 +1,15 @@
 /* Session artifacts reuse the File Manager workbench shell, sidebar and viewer surfaces. */
 
+.art-layout-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  margin-right: 1px;
+  padding-right: 2px;
+  border-right: 1px solid var(--border);
+}
+
 .fm-side-body .art-controls {
   display: flex;
   flex: none;
@@ -134,6 +144,73 @@
 }
 
 .art-tree-file .scm-status {
+  flex: none;
+  width: 14px;
+  color: var(--scm-file-color, var(--muted));
+  font: 600 11px/1 var(--mono);
+  text-align: center;
+}
+
+.art-list-view {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.art-list-file {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: var(--fm-type-sm-plus);
+  text-align: left;
+  cursor: pointer;
+}
+
+.art-list-file:hover,
+.art-list-file:focus-visible {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.art-list-file[data-selected="true"] {
+  background: var(--surface-active);
+  box-shadow: inset 2px 0 var(--secondary);
+  color: var(--fg);
+}
+
+.art-list-file > svg {
+  flex: none;
+}
+
+.art-list-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.art-list-text .scm-name {
+  min-width: 0;
+}
+
+.art-list-path {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: var(--fm-type-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.art-list-file .scm-status {
   flex: none;
   width: 14px;
   color: var(--scm-file-color, var(--muted));
