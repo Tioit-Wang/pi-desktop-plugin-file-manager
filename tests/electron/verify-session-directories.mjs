@@ -80,10 +80,15 @@ const waitForPanel = async (selector, expected) => {
   } while (Date.now() < deadline);
   throw new Error('File Manager did not show ' + expected);
 };
+const assertNoWorkspaceError = async () => {
+  assert.equal(await plugin.locator('.fm-workbench-alert').count(), 0, 'workspace error banner must not appear');
+  assert.equal(await plugin.getByText(/工作区已切换|workspace changed/i).count(), 0, 'stale workspace error must not appear');
+};
 const openLink = async (name, expected) => {
   await shell.getByRole('link', { name, exact: true }).click();
   console.log('Clicked', name);
   await waitForPanel('.cm-content', expected);
+  await assertNoWorkspaceError();
 };
 try {
   await Promise.all([home, project, data].map(path => mkdir(path)));
@@ -92,7 +97,7 @@ try {
   try {
     await host.call('settings.set', { language: 'zh-CN', locale: 'zh-CN', theme: 'light', developerMode: true });
     await host.call('plugins.installFromPackage', { path: pkg, enable: true,
-      grantedPermissions: ['ui.view', 'ui.contextCards', 'fs.read', 'shell.openExternal'] });
+      grantedPermissions: ['ui.view', 'ui.contextCards', 'fs.read', 'shell.openExternal', 'session.artifacts.read', 'session.artifacts.preview'] });
     plain = (await host.call('session.create', { title: '临时数据检查' })).session;
     await host.call('workspace.set', { path: project });
     sibling = (await host.call('session.create', { title: '退款检查', projectPath: project })).session;
@@ -133,6 +138,7 @@ try {
   await shell.locator('.work-panel-launcher').getByRole('button', { name: '文件管理器', exact: true }).click();
   await waitForPanel('.fm-rootchip-name', 'Atlas');
   await plugin.locator('[role=treeitem][data-path="report.py"]').waitFor();
+  await assertNoWorkspaceError();
   assert.equal(await plugin.locator('.fm-root-notice').count(), 0);
   await openLink('report.py', 'def order_total');
   const resize = shell.locator('.work-panel-resize');
@@ -186,6 +192,7 @@ try {
   await capture('05-sibling');
   await shell.evaluate(id => window.__PI_DESKTOP__.selectSession(id), bound.id);
   await waitForPanel('.cm-content', 'draftCheck');
+  await assertNoWorkspaceError();
   assert.equal(await plugin.locator('.fm-dirty-dot').count(), 2);
   await capture('06-restored-draft');
   await plugin.getByRole('button', { name: '保存', exact: true }).click();
@@ -200,6 +207,7 @@ try {
   await shell.evaluate(id => window.__PI_DESKTOP__.selectSession(id), plain.id);
   await waitForPanel('.fm-rootchip[data-static=true]', '会话目录');
   await plugin.locator('[role=treeitem][data-path="orders.csv"]').waitFor();
+  await assertNoWorkspaceError();
   await openLink('validate.py', 'orders.csv');
   await plugin.locator('.fm-rootchip[data-static=true]').filter({ hasText: '会话目录' }).waitFor();
   await plugin.locator('[role=treeitem][data-path="orders.csv"]').waitFor();

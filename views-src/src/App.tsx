@@ -173,7 +173,9 @@ export default function App() {
   const stripRef = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const refreshChangesRef = useRef<() => void>(() => {});
-  const loadRef = useRef<(path: string, force?: boolean) => Promise<FileEntry[] | undefined>>(async () => undefined);
+  const loadRef = useRef<(path: string, force?: boolean, workspaceRetry?: boolean) => Promise<FileEntry[] | undefined>>(async () => undefined);
+  /** Host workspace changed underneath an in-flight panel request: refresh it instead of showing a stale error. */
+  const workspaceRefreshRef = useRef<(() => void) | null>(null);
   /** 宿主请求（入口查询串 / view:open 推送）统一走它。 */
   const hostOpenRef = useRef<(request: HostOpenRequest) => void>(() => {});
   /** 宿主请求在 ready 之前到达时先排队，见下面 ready 的 flush effect。 */
@@ -400,13 +402,14 @@ export default function App() {
       }
       apply();
     });
+    workspaceRefreshRef.current = stop.refresh;
     const stopOpen = watchHostOpenRequests(request => {
       const sequence = ++requestSequence.current;
       stop.beforeOpen(workspace => {
         if (sequence === requestSequence.current) setPendingOpen({ request, key: workspaceKey(workspace), sequence });
       });
     });
-    return () => { stopOpen(); stop(); bindDirectory(); };
+    return () => { workspaceRefreshRef.current = null; stopOpen(); stop(); bindDirectory(); };
   }, []);
 
   // 首次加载：拿偏好、root 记忆与项目组。
@@ -471,7 +474,7 @@ export default function App() {
   // ── 目录操作 ─────────────────────────────────────────────────────────────
 
   const loadDirectory = useCallback(
-    async (path: string, force = false) => {
+    async (path: string, force = false, workspaceRetry = false) => {
       const revision = revisionRef.current;
       const existing = dirsRef.current.get(path);
       if (!force && existing?.entries && !existing.loading) return existing.entries;
@@ -495,6 +498,20 @@ export default function App() {
           response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path, paged: true, cursor });
           if (!current()) return;
           if (!response.ok) {
+            if (response.code === "WORKSPACE_CHANGED") {
+              // A chat/workspace switch raced an in-flight listing. Refresh the
+              // bound workspace instead of leaving a stale error in the tree;
+              // one retry covers a refresh that settles on the same project.
+              workspaceRefreshRef.current?.();
+              if (!workspaceRetry) {
+                window.setTimeout(() => {
+                  if (current()) void loadDirectory(path, true, true);
+                }, 150);
+              } else {
+                setDir({ entries: existing?.entries ?? [] });
+              }
+              return;
+            }
             setDir({ error: failureMessage(response, t) });
             return;
           }
@@ -634,6 +651,10 @@ export default function App() {
         if (!current()) return;
         if ((fromWatch || cached?.changed) && !reload && documents.get(entry.path)?.dirty) { documents.patch(entry.path, { changed: true }); return; }
         if (!response.ok) {
+          if (response.code === "WORKSPACE_CHANGED") {
+            workspaceRefreshRef.current?.();
+            return;
+          }
           setError(failureMessage(response, t));
           return;
         }
@@ -1331,7 +1352,6 @@ export default function App() {
   // ── 视图切换 ─────────────────────────────────────────────────────────────
 
   const showView = useCallback((next: SidebarView, toggle = false) => {
-    if (next === "artifacts") { setView(next); return; }
     const collapsed = prefsRef.current.treeCollapsed;
     if (toggle && !collapsed && view === next) {
       persistPrefs({ treeCollapsed: true });
@@ -1375,17 +1395,16 @@ export default function App() {
         if (next === "search") searchInput.current?.focus();
         else document.getElementById(segmentId("fm-sidebar", next))?.focus();
       });
-    } else if (view === "artifacts") {
-      if (key === "w") { event.preventDefault(); setView("files"); }
     } else if (!event.shiftKey && key === "b") {
       event.preventDefault();
       persistPrefs({ treeCollapsed: sidebarOpen });
       if (sidebarOpen && (event.target instanceof Element) && event.target.closest("#fm-sidebar, .fm-gutter")) {
         document.getElementById(segmentId("fm-sidebar", view))?.focus();
       }
-    } else if (!event.shiftKey && key === "w" && (activeReview || openFile)) {
+    } else if (!event.shiftKey && key === "w" && (view === "artifacts" || activeReview || openFile)) {
       event.preventDefault();
-      if (activeReview) closeReview(reviewKey(activeReview));
+      if (view === "artifacts") setView("files");
+      else if (activeReview) closeReview(reviewKey(activeReview));
       else if (openFile) closeTab(openFile.path);
     }
   };
@@ -1465,7 +1484,7 @@ export default function App() {
 
   return (
     <div className="fm-app" onKeyDown={onWorkbenchKey}>
-      <header className="fm-topbar" hidden={view === "artifacts"}>
+      <header className="fm-topbar">
         <span className="fm-brand">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 6h6l2 2h10v12H3z" />
@@ -1574,11 +1593,25 @@ export default function App() {
       </header>
       {(draftParked || switchNotice) && !rootMenu && <div className="fm-root-notice" role="status">{draftParked ? t('draftParked') : switchNotice}</div>}
       {globalError && view !== "artifacts" && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
-      {view === "artifacts" && <div id="fm-artifacts" role="tabpanel" aria-labelledby="fm-sidebar-artifacts">
-        {remoteReadOnly ? <div className="art-empty">{t("artifactRemote")}</div> : <SessionArtifacts t={t} locale={hostLocale} />}
-      </div>}
 
       <div ref={bodyRef} className="fm-body" data-sidebar-position={sidebarPosition} data-resizing={sidebar.dragging || undefined}>
+        {view === "artifacts" ? (
+          <SessionArtifacts
+            t={t}
+            locale={hostLocale}
+            base={base}
+            remoteReadOnly={remoteReadOnly}
+            currentPath={activeRoot?.path ?? root?.path ?? null}
+            currentName={activeRoot?.name ?? root?.name ?? null}
+            roots={roots.map(entry => ({ path: entry.path, name: entry.name }))}
+            sidebarOpen={sidebarOpen}
+            sidebar={sidebar}
+            tablePageSize={prefs.tablePageSize}
+            onTablePageSize={size => persistPrefs({ tablePageSize: size })}
+            onLink={onLink}
+          />
+        ) : (
+          <>
         <aside
           id="fm-sidebar" className="fm-sidebar" role="tabpanel" hidden={!sidebarOpen}
           style={{ width: sidebar.width }} aria-labelledby={segmentId("fm-sidebar", view)}
@@ -1839,13 +1872,15 @@ export default function App() {
             ) : null}
           </div>
         </section>
+          </>
+        )}
       </div>
       <ActivityRail
         horizontal
         position={sidebarPosition}
         view={view}
         onView={showView}
-        hidden={!sidebarOpen && view !== "artifacts"}
+        hidden={!sidebarOpen}
         badge={git.changesReady && git.snapshot ? git.snapshot.entries.length : gitSummary?.total ?? 0}
         label={t("workbenchViews")}
         labels={{ files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit"), artifacts: t("viewArtifacts") }}

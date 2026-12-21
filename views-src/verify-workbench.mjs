@@ -86,7 +86,7 @@ export { t };
   const rail = api.rail();
   const views = [...rail.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(views, ["files", "search", "git", "artifacts"]);
-  assert.match(api.rail({ view: "artifacts" }), /data-view="artifacts" aria-controls="fm-artifacts" aria-selected="true"/);
+  assert.match(api.rail({ view: "artifacts" }), /data-view="artifacts" aria-controls="fm-sidebar" aria-selected="true"/);
   assert.match(rail, /role="tablist"/, "the rail is a tablist so arrow keys have a home");
   assert.match(rail, /aria-orientation="vertical"/, "it stacks vertically");
   assert.match(rail, /aria-selected="true"[^>]*data-view="files"|data-view="files"[^>]*aria-selected="true"/,

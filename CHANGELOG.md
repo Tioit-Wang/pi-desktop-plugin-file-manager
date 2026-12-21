@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - Add Session artifacts: per-conversation history, recent turns, snapshot previews, comparison, reveal and Save As.
+- Present Session artifacts inside the workbench layout: a folder tree with Git-style A/M status, root headers only when artifacts live outside the current directory, shared sidebar collapse and the file manager's viewers.
+- Refresh the file tree silently when a chat switch races an in-flight read or listing, instead of leaving the stale "workspace changed" error in the panel. Update the Electron session-routing and session-artifact checks for the new workbench layout.
 - Browse a temporary chat's own session folder. In project chats, switch between project folders and the session folder from the top bar or by opening a file in chat. A brief highlight and status popup confirm the new location. Unsaved session edits stay in the open panel when switching chats; return to the original chat to save them. Requires Desktop's optional `pi.session.getActiveDirectory()` API.
 - Right-click document and Git tabs to manage open views, save a background draft or copy its path or commit ID. Bulk close checks affected drafts before closing any tabs.
 - Drag document tabs or tree rows into folders, hover to expand a destination, or use Cut and Paste here. Folder menus also support expanding, collapsing and refreshing the selected folder.
