@@ -35,7 +35,7 @@ const t = makeT("en");
 export function rail(props) {
   return renderToStaticMarkup(React.createElement(ActivityRail, {
     view: "files", onView() {}, hidden: false, badge: 7,
-    labels: { files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit") },
+    labels: { files: t("viewFiles"), search: t("viewSearch"), git: t("viewGit"), artifacts: t("viewArtifacts") },
     ...props,
   }));
 }
@@ -85,7 +85,8 @@ export { t };
   // ── 1. 活动栏：三个视图 + 一条可折叠侧栏 ────────────────────────────────
   const rail = api.rail();
   const views = [...rail.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(views, ["files", "search", "git"], "the rail must offer exactly explorer/search/source-control");
+  assert.deepEqual(views, ["files", "search", "git", "artifacts"]);
+  assert.match(api.rail({ view: "artifacts" }), /data-view="artifacts" aria-controls="fm-artifacts" aria-selected="true"/);
   assert.match(rail, /role="tablist"/, "the rail is a tablist so arrow keys have a home");
   assert.match(rail, /aria-orientation="vertical"/, "it stacks vertically");
   assert.match(rail, /aria-selected="true"[^>]*data-view="files"|data-view="files"[^>]*aria-selected="true"/,

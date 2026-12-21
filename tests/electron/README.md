@@ -124,3 +124,16 @@ npm run verify:resources
 `fixtures/` 只含本贡献生成的小型合成文档，无聊天记录、课程材料或用户文件。`generate-fixtures.py` 给出生成过程（可选 Python 的 ReportLab 与 pypdf），常规测试直接使用已提交的夹具，无需 Python。损坏后续页的夹具由测试脚本自身生成；加密夹具密码仅用于测试，查看器应提示使用默认应用解锁。
 
 后续修改 PDF 或 watch 行为时，应同时执行本检查，避免仅通过 Node 的纯函数测试就宣称桌面交互可用。预期损坏文档可能导致 PDF.js 控制台诊断；页面未捕获异常和任何远程请求均不应发生。
+
+## Session artifact acceptance
+
+Run `node tests/electron/verify-session-artifacts.cjs` with `PI_DESKTOP_DIR`
+pointing at a built source checkout, `PI_DESKTOP_HOST_BIN` at the matching
+Host, and `FM_PACKAGE` at the packed plugin. The test uses temporary profiles
+and actual tools without a model. `--baseline` captures the previous package;
+`--bundled` uses the Desktop bundle instead of installing a package. For
+`--baseline --bundled`, set `PDF_PLUGIN_DIR` to the prior bundle directory.
+Set `PDF_EVIDENCE_DIR` to retain the isolated panel screenshots. Save As uses a
+test-selected path at the native dialog boundary; the copy is written by the
+real Host and its contents are checked. The OS reveal call is intercepted to
+assert its target without opening a Finder window.

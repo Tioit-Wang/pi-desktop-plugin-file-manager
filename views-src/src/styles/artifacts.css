@@ -1,0 +1,51 @@
+.fm-topbar[hidden], #fm-artifacts + .fm-body, #fm-artifacts ~ .fm-status,
+#fm-artifacts ~ .fm-rail > button { display: none; }
+#fm-artifacts, .art-history, .art-detail { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#fm-artifacts { container-type: inline-size; }
+.art-toolbar, .art-actions, .art-switch, .art-toolbar label { display: flex; align-items: center; gap: 6px; }
+.art-toolbar, .art-actions { flex-wrap: wrap; }
+.art-toolbar { padding: 9px 12px; border-bottom: 1px solid var(--border-strong); }
+.art-toolbar strong { font-size: 1.1em; margin-right: auto; }
+.art-switch { background: var(--surface-hover); padding: 2px; border-radius: 7px; gap: 2px; }
+.art-toolbar label, .art-source, .art-count, .art-path, .art-empty { color: var(--secondary); }
+.art-history button, .art-history select, .art-history input, .art-open { border-radius: 5px; padding: 4px 8px; min-height: 26px; font: inherit; color: var(--fg); }
+.art-history button { cursor: pointer; appearance: none; background: transparent; border: 0; }
+.art-history button:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.art-toolbar button.art-refresh { display: grid; place-items: center; padding: 4px; border: none; background: transparent; }
+.art-list h3 { margin: 0; font-size: inherit; }
+.art-preview pre { margin: 0; }
+.art-open { margin-top: 12px; }
+.art-history select, .art-history input, .art-open, .art-actions button, .art-toolbar > button { border: 1px solid var(--border-strong); background: var(--surface); }
+.art-history input { width: 5em; padding-inline: 5px; }
+.art-history button:hover, .art-open:hover { background: var(--surface-hover); }
+.art-history button:is([aria-current="true"], [aria-pressed="true"]) { background: var(--surface-active); font-weight: 550; }
+.art-switch button[aria-pressed="true"] { background: var(--surface-raised); box-shadow: 0 1px 3px var(--border-strong); }
+.art-switch button:not([aria-pressed="true"]) { color: var(--secondary); }
+.art-history button:disabled { opacity: .55; cursor: default; }
+.art-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(168px, 31%, 310px) minmax(0, 1fr); }
+.art-list { border-right: 1px solid var(--border-strong); overflow: auto; padding: 6px; }
+.art-count, .art-list h3 { padding: 6px 8px; font-size: .95em; }
+.art-list h3 { font-weight: 600; margin-top: 4px; }
+.art-list .art-row { display: grid; grid-template-columns: 16px 1fr auto; gap: 3px 7px; align-items: center; width: 100%; text-align: left; padding-block: 7px; }
+.art-name, .art-path, .art-detail > strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.art-source { grid-column: 2 / -1; font-size: .94em; font-weight: 400; }
+.art-source:not([data-outcome="completed"]) { color: var(--danger); }
+.art-detail { padding: 14px; gap: 9px; }
+.art-detail > strong { font-size: 1.1em; }
+.art-path { font-size: .95em; }
+.art-detail select { width: fit-content; max-width: 100%; }
+.art-actions { gap: 5px; }
+.art-notice { color: var(--secondary); }
+.art-preview { flex: 1; overflow: auto; padding: 12px; background: var(--surface-hover); border-radius: 6px; user-select: text; }
+.art-preview pre { font: 1em/1.65 var(--mono); width: max-content; min-width: 100%; white-space: pre; }
+.art-preview pre span { display: block; padding-inline: 6px; }
+.art-preview [data-change="add"] { background: color-mix(in srgb, var(--git-added) 17%, transparent); }
+.art-preview [data-change="remove"] { background: color-mix(in srgb, var(--git-deleted) 15%, transparent); }
+.art-preview img { max-width: 100%; max-height: 100%; margin-inline: auto; }
+.art-empty { margin: auto; padding: 20px; max-width: 42ch; text-align: center; line-height: 1.7; }
+@container (max-width: 520px) {
+  .art-layout { grid-template-columns: 1fr; grid-template-rows: minmax(70px, 34%) minmax(0, 1fr); }
+  .art-list { border-right: none; border-bottom: 1px solid var(--border-strong); }
+  .art-detail { padding: 10px; gap: 6px; overflow: auto; }
+  .art-preview { min-height: 80px; }
+}
