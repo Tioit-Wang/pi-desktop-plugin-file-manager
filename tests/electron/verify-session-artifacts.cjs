@@ -42,6 +42,12 @@ async function seed(env, project) {
         ...baseline ? [] : ['session.artifacts.read', 'session.artifacts.preview']],
     });
     const { effective: shell } = await host.call('commandShells.list');
+    const generator = path.join(path.dirname(project), 'generate-artifacts.cjs');
+    await fs.writeFile(generator, `const fs = require('fs'), path = require('path');
+const files = JSON.parse(Buffer.from(process.argv[2], 'base64').toString('utf8'));
+for (const [name, data] of files) fs.writeFileSync(path.join(process.env.PI_OUTPUT_DIR, name), Buffer.from(data, 'base64'));
+`);
+    const runner = shell.dialect === 'powershell' ? '& ' : '';
     const make = async (title, directory = project) => {
       const session = await createSession(host, directory, title);
       await configureSession(host, session, 'agent', 'auto');
@@ -50,6 +56,7 @@ async function seed(env, project) {
     const first = await make('门店销售日报');
     const other = await make('库存盘点');
     const loose = await make('临时报表', null);
+    const inside = await make('仅项目产物');
     const turn = async (sessionId, content, actions) => {
       const turnId = await beginTurn(host, sessionId);
       await host.call('session.appendMessage', { sessionId, turnId,
@@ -62,7 +69,11 @@ async function seed(env, project) {
       }
       await endTurn(host, turnId);
     };
-    const generate = (content, binary = false) => ['Bash', { command: `"${process.execPath}" -e 'const fs = require("fs"), output = process.env.PI_OUTPUT_DIR; fs.writeFileSync(output + "/daily.csv", ${JSON.stringify(content)}); ${binary ? 'fs.writeFileSync(output + "/data.bin", Buffer.from([0,255,2]))' : ''}'` }];
+    const generate = (content, binary = false) => {
+      const files = [['daily.csv', content], ...(binary ? [['data.bin', Buffer.from([0, 255, 2])]] : [])];
+      const args = Buffer.from(JSON.stringify(files.map(([name, value]) => [name, Buffer.from(value).toString('base64')]))).toString('base64');
+      return ['Bash', { command: `${runner}"${process.execPath}" "${generator}" "${args}"` }];
+    };
     const csv = '门店,订单量,销售额（元）\n东区,126,18420\n西区,98,13600\n';
     const updated = csv.replace('98,13600', '105,14350') + '南区,83,12060\n';
     await turn(first, '整理门店订单，生成销售日报和汇总说明。', [
@@ -72,7 +83,10 @@ async function seed(env, project) {
     await turn(first, '更正西区数据，补上南区，再生成一次日报。', [generate(updated)]);
     await turn(other, '生成库存报表。', [generate('商品,库存\n咖啡,418\n')]);
     await turn(loose, '不要创建项目，直接导出临时报表。', [generate('日期,临时统计\n12-20,320\n')]);
-    return { first, other, loose, updated };
+    await turn(inside, '写一份仅位于项目内的说明。', [
+      ['Write', { path: 'inside-note.md', content: '# 项目内说明\n\n仅在当前项目目录。\n' }],
+    ]);
+    return { first, other, loose, inside, updated };
   } finally { await host.stop(); }
 }
 
@@ -89,7 +103,7 @@ async function verify() {
     const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'),
       PI_DESKTOP_AGENTS_DIR: path.join(temp, 'agents'), PI_CODING_AGENT_DIR: path.join(temp, 'agent'),
       PI_DESKTOP_DATA_DIR: path.join(temp, 'data'), PI_DESKTOP_HOST_BIN: resolveHostBinary(), ELECTRON_RENDERER_URL: '' };
-    const { first, other, loose, updated } = await seed(env, project);
+    const { first, other, loose, inside, updated } = await seed(env, project);
     const desktop = path.join(root, 'apps/desktop');
     const cwd = baseline ? path.join(temp, 'apps/desktop') : desktop;
     if (baseline) {
@@ -110,19 +124,43 @@ async function verify() {
     shell.setDefaultTimeout(15000);
     await shell.evaluate(() => window.__PI_DESKTOP__.skipStartupOverlays());
     await shell.locator('.app-shell:not(.app-shell-boot):not(.is-booting)').waitFor();
+    await app.evaluate(({ BrowserWindow }, url) => {
+      const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === url);
+      win.setSize(1440, 900); win.center();
+    }, shell.url());
     const select = async id => {
       await shell.evaluate(session => window.__PI_DESKTOP__.selectSession(session), id);
       await shell.locator(`[data-sidebar-session-row="${id}"] [aria-current="page"]`).first().waitFor();
     };
     await select(first);
     await shell.getByRole('button', { name: /^(Toggle side panel|切换侧边面板)/ }).first().click();
-    const page = await openManager(app, shell);
+    let page = await openManager(app, shell);
+    const activeManager = async (preferNew = false) => {
+      const previous = page;
+      const deadline = Date.now() + 10000;
+      const preferDeadline = Date.now() + 1200;
+      let fallback = null;
+      do {
+        for (const candidate of [...app.windows()].reverse()) {
+          if (!candidate.url().includes('pi.file-manager')) continue;
+          const visible = await candidate.evaluate(() => innerWidth > 150 && document.visibilityState === 'visible').catch(() => false);
+          if (!visible) continue;
+          if (!preferNew || candidate !== previous) return candidate;
+          fallback ??= candidate;
+        }
+        if (fallback && Date.now() > preferDeadline) return fallback;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
+      return fallback ?? previous;
+    };
     page.setDefaultTimeout(10000);
     assert.ok(page.url().includes(bundled ? 'resources/plugins/' : 'plugins/installed/'));
-    const shot = async name => { if (evidence) await page.screenshot({ path: path.join(evidence, name + '.png') }); };
+    const shot = async name => { if (evidence) await page.screenshot({ path: path.join(evidence, name + '.png'), timeout: 4000 }).catch(() => {}); };
     await page.locator('[data-path="summary.md"]').first().waitFor();
     const maximize = async () => {
-      await shell.locator('.work-panel-maximize[aria-pressed="false"]').click();
+      const button = shell.locator('.work-panel-maximize');
+      await button.waitFor();
+      await button.evaluate(el => el.click());
       await page.waitForFunction(() => window.innerWidth > 540);
     };
     if (baseline) {
@@ -133,15 +171,71 @@ async function verify() {
       return;
     }
     const enter = async () => {
-      if (!await page.locator('#fm-artifacts').count()) await page.locator('[data-view="artifacts"]').click();
+      const tab = page.locator('[data-view="artifacts"]');
+      if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
     };
+    const assertNoWorkspaceError = async () => {
+      assert.equal(await page.locator('.fm-workbench-alert').count(), 0, 'workspace error banner must not appear');
+      assert.equal(await page.getByText(/The workspace changed|工作区已切换/).count(), 0, 'stale workspace error must not appear');
+    };
+    const fileRow = name => page.locator('.art-tree-file').filter({ hasText: name }).first();
+    const csvTable = () => page.locator('.art-preview-stage table.dt-table');
+    const csvCell = value => csvTable().locator('td').filter({ hasText: value }).first();
+    const waitCsv = async (...cells) => {
+      await csvTable().waitFor();
+      for (const cell of cells) await csvCell(cell).waitFor();
+    };
+    const previewMessage = value => page.locator('.art-preview-stage .art-preview-message').filter({ hasText: value }).waitFor();
+
+    await assertNoWorkspaceError();
+    assert.equal(await page.locator('.fm-topbar').isVisible(), true, 'artifacts must share the workbench top bar');
+    assert.equal(await page.locator('#fm-sidebar').isVisible(), true, 'artifacts must render the shared sidebar');
     await enter();
-    const text = value => page.locator('.art-preview').getByText(value).waitFor();
-    await text(/南区,83,12060/);
+    await assertNoWorkspaceError();
+    assert.equal(await page.locator('#fm-sidebar').isVisible(), true);
+    assert.equal(await page.locator('.fm-content .art-preview-stage').isVisible(), true, 'artifacts must render inside the workbench content area');
+    assert.match(await page.locator('#fm-sidebar').innerText(), /会话产物|Session artifacts/);
+
+    // Tree: outside artifacts add roots; status is only A/M; no row-level source/outcome/turn text.
+    const rootToggles = page.locator('.art-tree-root-toggle');
+    await rootToggles.first().waitFor();
+    const roots = await rootToggles.locator('.scm-name').allInnerTexts();
+    assert.ok(roots.some(name => /sales/i.test(name)), 'current project root missing: ' + roots);
+    assert.ok(roots.includes('outputs'), 'managed outputs root missing: ' + roots);
+    for (const [name, status] of [['summary.md', 'A'], ['daily.csv', 'M'], ['data.bin', 'A']]) {
+      const row = fileRow(name);
+      await row.waitFor();
+      assert.equal(await row.locator('.scm-status').innerText(), status, `${name} status`);
+    }
+    const treeText = await page.locator('#fm-sidebar').innerText();
+    assert.doesNotMatch(treeText, /文件变动|命令产物|File change|Command output/);
+    await shot('tree-roots');
+
+    // Preview reuses the file-manager CSV table and Markdown viewer.
+    await waitCsv('南区', '105', '12060');
+    await assertNoWorkspaceError();
+    await fileRow('summary.md').click();
+    await page.locator('.art-preview-stage .md-body').filter({ hasText: '门店销售日报' }).waitFor();
+    await page.locator('.fm-content-bar').getByRole('tab', { name: /源码|Source/ }).click();
+    await page.locator('.art-preview-stage .art-source-host').waitFor();
+    await page.locator('.fm-content-bar').getByRole('tab', { name: /预览|Preview/ }).click();
+    await page.locator('.art-preview-stage .md-body').filter({ hasText: '按门店汇总' }).waitFor();
+    await fileRow('daily.csv').click();
+    await waitCsv('南区', '105', '12060');
+
+    // Compact, maximize and shared sidebar collapse behavior.
     await page.waitForFunction(() => window.innerWidth > 150 && window.innerWidth <= 390);
     await shot('compact');
     await maximize();
-    await shot('files');
+    await page.locator('.fm-topbar button').first().focus();
+    await page.keyboard.press('Control+b');
+    await page.locator('#fm-sidebar').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.art-preview-stage').isVisible(), true, 'collapsing the sidebar must keep artifact content');
+    await page.locator('.fm-topbar button').first().focus();
+    await page.keyboard.press('Control+b');
+    await page.locator('#fm-sidebar').waitFor({ state: 'visible' });
+    await shot('artifacts');
+
     await app.evaluate(({ shell: system }) => {
       system.showItemInFolder = target => { globalThis.revealedArtifact = target; };
     });
@@ -154,56 +248,92 @@ async function verify() {
     await page.getByRole('button', { name: /定位原文件|Reveal original/ }).click();
     await page.locator('.art-notice').filter({ hasText: /原文件已不存在|original file is no longer available/ }).waitFor();
     await shot('missing-original');
-    await page.locator('.art-detail select').selectOption({ index: 1 });
-    await text(/98,13600/);
-    await page.locator('.art-detail select').selectOption({ index: 0 });
-    await text(/南区,83,12060/);
-    await page.getByRole('button', { name: /上一版|Compare/ }).click();
-    await page.locator('[data-change="remove"]').getByText(/98,13600/).waitFor();
+
+    await page.locator('.art-version-select').selectOption({ index: 1 });
+    await waitCsv('西区', '98', '13600');
+    assert.equal(await csvCell('南区').count(), 0, 'older version must not show the current 南区 row');
+    await page.locator('.art-version-select').selectOption({ index: 0 });
+    await waitCsv('南区', '105', '12060');
+    await page.getByRole('tab', { name: /上一版|Compare/ }).click();
+    await page.locator('.art-diff-pane').waitFor();
+    await page.locator('.art-diff-pane .diff-line-del').filter({ hasText: '98,13600' }).waitFor();
+    await page.locator('.art-diff-pane .diff-line-add').filter({ hasText: '105,14350' }).waitFor();
     await shot('compare');
-    await page.getByRole('button', { name: /按轮次|Turns/ }).click();
-    await page.getByRole('spinbutton').fill('2');
-    await text(/南区,83,12060/);
-    assert.equal(await page.locator('.art-row').count(), 1);
-    await shot('recent');
-    await page.getByRole('spinbutton').fill('');
-    await page.locator('.art-row').filter({ hasText: 'data.bin' }).click();
-    await text(/二进制|Binary/);
+
+    // Turn grouping and recent-turn filter.
+    await page.getByRole('tab', { name: /按轮次|Turns/ }).click();
+    await page.locator('.art-turn-group').first().waitFor();
+    assert.match(await page.locator('.art-turn-group').first().innerText(), /第 \d+ 轮|Turn \d+/);
+    await page.locator('.art-recent input').fill('2');
+    await fileRow('daily.csv').waitFor();
+    await page.locator('.art-recent input').fill('');
+    await fileRow('data.bin').waitFor();
+    await fileRow('data.bin').click();
+    await previewMessage(/二进制|Binary/);
     await shot('turns');
-    await page.locator('.art-row').filter({ hasText: 'daily.csv' }).first().click();
-    await text(/南区,83,12060/);
+    await fileRow('daily.csv').click();
+    await waitCsv('南区', '105', '12060');
+
+    // Save As and version toggle in turns mode.
     const copy = path.join(temp, 'export.csv');
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, copy);
     await page.getByRole('button', { name: /另存为|Save as/ }).click();
     await page.locator('.art-notice').filter({ hasText: /已保存副本|Copy saved/ }).waitFor();
     assert.equal(await fs.readFile(copy, 'utf8'), updated);
-    await page.locator('.art-detail select').selectOption({ index: 1 });
-    await text(/98,13600/);
+    await page.locator('.art-version-select').selectOption({ index: 1 });
+    await waitCsv('西区', '98', '13600');
+
+    // Session isolation, all-inside tree (no roots), and temporary chat.
     await select(other);
-    await text(/咖啡,418/);
-    assert.equal(await page.locator('#fm-artifacts').getByText(/南区|summary.md/).count(), 0);
+    await waitCsv('咖啡', '418');
+    assert.equal(await page.locator('.fm-app').getByText(/南区|summary.md/).count(), 0);
+    const otherRoots = await page.locator('.art-tree-root-toggle .scm-name').allInnerTexts();
+    assert.deepEqual(otherRoots, ['outputs'], 'output-only session should show only the outputs root');
     await shot('other-session');
+
     await select(first);
-    await text(/南区,83,12060/);
+    await waitCsv('南区', '105', '12060');
     const resize = shell.locator('.work-panel-maximize');
-    if (await resize.getAttribute('aria-pressed') === 'true') await resize.click();
+    if (await resize.getAttribute('aria-pressed') === 'true') await resize.evaluate(el => el.click());
     await shell.locator('.app-shell:not(.work-panel-maximized)').waitFor();
+    await select(inside);
+    await fileRow('inside-note.md').waitFor();
+    assert.equal(await page.locator('.art-tree-root-toggle').count(), 0, 'all-inside tree must omit root headers');
+    await page.locator('.art-preview-stage').filter({ hasText: '项目内说明' }).waitFor();
+    await shot('inside-only');
+
     await select(loose);
     await shell.getByRole('button', { name: /^(Toggle side panel|切换侧边面板)/ }).first().click();
     const launcher = shell.locator('.work-panel-launcher').getByRole('button', { name: /^(File Manager|文件管理器)$/ });
     if (await launcher.isVisible()) await launcher.click();
-    await page.waitForFunction(() => window.innerWidth > 150);
-    if (await page.locator('.art-open').isVisible()) await page.locator('.art-open').click();
-    await text(/临时统计/);
+    await page.waitForTimeout(300);
+    page = await activeManager(true);
+    page.setDefaultTimeout(10000);
+    await enter();
+    await waitCsv('12-20', '320');
+    assert.match(await csvTable().innerText(), /临时统计/);
+    const looseRoots = await page.locator('.art-tree-root-toggle .scm-name').allInnerTexts();
+    assert.deepEqual(looseRoots, ['outputs']);
+    await assertNoWorkspaceError();
     await shot('no-project');
-    console.log(`Session artifacts: ${bundled ? 'bundled' : 'installed'} view, snapshots, diff, real turns, binary, reveal, export and isolation passed.`);
+    console.log(`Session artifacts: ${bundled ? 'bundled' : 'installed'} workbench layout, tree roots/A-M, shared sidebar/viewers, snapshots, diff, real turns, binary, reveal, export, root rules and isolation passed.`);
   } catch (error) {
+    console.error('Session artifact E2E failed:', error);
     if (app && evidence) await Promise.all(app.windows().map((page, index) => page.screenshot({ path: path.join(evidence, `debug-${index}.png`), timeout: 2500 }).catch(() => null)));
     throw error;
   } finally {
-    const fallback = setTimeout(() => app?.process().kill('SIGKILL'), 5000);
-    try { await app?.close(); } finally { clearTimeout(fallback); await fs.rm(temp, { recursive: true, force: true }); }
+    const fallback = setTimeout(() => app?.process()?.kill('SIGKILL'), 2500);
+    try {
+      await Promise.race([
+        app?.close().catch(() => {}),
+        new Promise(resolve => setTimeout(resolve, 3500)),
+      ]);
+    } finally {
+      clearTimeout(fallback);
+      app?.process()?.kill('SIGKILL');
+      await fs.rm(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
+    }
   }
 }
 
-verify().catch(error => { console.error(error); process.exitCode = 1; });
+verify().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

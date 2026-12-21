@@ -27,7 +27,7 @@ export function ActivityRail({ view, onView, labels, badge, hidden, children, la
   return <div className={horizontal ? "fm-rail fm-rail-bottom" : "fm-rail"} data-sidebar-position={horizontal ? position : undefined}>
     <nav className="fm-rail-views" role="tablist" aria-label={label} aria-orientation={horizontal ? "horizontal" : "vertical"}>
       {(["files", "search", "git", "artifacts"] as const).map(id => <button key={id} type="button" role="tab" className="fm-rail-btn"
-        id={segmentId("fm-sidebar", id)} data-view={id} aria-controls={id === "artifacts" ? "fm-artifacts" : "fm-sidebar"} aria-selected={!hidden && view === id}
+        id={segmentId("fm-sidebar", id)} data-view={id} aria-controls="fm-sidebar" aria-selected={!hidden && view === id}
         aria-label={labels[id]} title={labels[id]} tabIndex={view === id ? 0 : -1} onClick={() => onView(id, true)}
         onKeyDown={event => {
           const tab = nextTab(event, !horizontal);

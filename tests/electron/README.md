@@ -83,9 +83,13 @@ Set `PDF_EVIDENCE_DIR` to retain panel PNGs and window screenshots. Electron
 captures the shell and the native plugin view separately; the test places the
 unmodified view pixels at the actual child bounds in the window capture.
 
-Run `node tests/electron/verify-session-routing.cjs` to hold a folder preference
-reply while opening a session file, then open a relative project link. The
-header, file tree and editor must all refer to the primary project folder.
+Run `node tests/electron/verify-session-routing.cjs` to hold the workspace
+refresh reply while expanding a session folder and opening a session file; the
+stale listing and read must refresh silently without leaving a
+`WORKSPACE_CHANGED` banner or tree error. The earlier root-switch check also
+holds a folder preference reply while opening a session file, then opens a
+relative project link. The header, file tree and editor must all refer to the
+primary project folder.
 
 ## Session context history
 
@@ -157,3 +161,32 @@ Set `PDF_EVIDENCE_DIR` to retain the isolated panel screenshots. Save As uses a
 test-selected path at the native dialog boundary; the copy is written by the
 real Host and its contents are checked. The OS reveal call is intercepted to
 assert its target without opening a Finder window.
+
+## 0.15.0 feature coverage
+
+The recent file-manager work is covered by isolated Electron journeys against
+the production view, real plugin main process and a temporary PI-Desktop profile:
+
+- `verify-session-artifacts.cjs` (installed package, real Desktop): workbench
+  top bar/sidebar/content layout, conditional artifact roots, A/M-only tree
+  rows, shared sidebar collapse, CSV table and Markdown preview reuse, version
+  switching and comparison, reveal/missing-original, Save As, turn grouping,
+  recent-turn filtering, binary handling, session isolation, all-inside trees
+  without roots, output-only trees, and temporary chats.
+- `verify-session-directories.mjs` (installed package, real Desktop): project
+  and session folder switching, top-bar notice/highlight expiry, draft guards,
+  parked/restored drafts, same-name files across chats, temporary sessions,
+  and silence of stale `WORKSPACE_CHANGED` UI errors during every switch.
+- `verify-session-routing.cjs` (production view + plugin main): superseded root
+  switches and a held workspace refresh while expanding/opening session files
+  must refresh silently without a stale error banner or tree error.
+- `verify-menus.cjs --installed`: tab and tree context menus, drag tabs/rows
+  into folders, hover expansion, Cut/Paste, background drafts and bulk close.
+- `verify-scale.cjs --installed`: 3,600-file directory windowing, complete
+  search results, 105 local branches, branch graph/history navigation, commit
+  file filtering and long patch paging.
+- `verify-workbench.cjs`: activity rail/sidebar docking and resize, search,
+  status bar, diffs, review tabs, commit flow and remote action payloads.
+
+Use `PDF_EVIDENCE_DIR` to retain failure screenshots. Never point these checks
+at the user's real PI-Desktop profile or project files.

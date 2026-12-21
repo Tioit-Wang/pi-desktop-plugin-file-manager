@@ -3970,7 +3970,8 @@ async function persistPrefs(payload) {
   if (touchesRoots) {
     const workspace = await pi.workspace.get().catch(() => null);
     workspacePath = workspace?.path ?? null;
-    if (payload.workspacePath !== undefined && payload.workspacePath !== workspacePath) {
+    if (payload.workspacePath !== undefined &&
+        (typeof workspacePath !== "string" || typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, workspacePath))) {
       throw fail('WORKSPACE_CHANGED', 'The workspace changed before the folder selection was saved.');
     }
     key = workspacePath ? projectKeyOf(workspace) : null;
@@ -4084,15 +4085,20 @@ async function onPanelInvoke(channel, payload) {
       const group = await projectGroup(workspace);
       const directory = group?.sessionDirectory;
       if (!directory || directory.sessionId !== payload.sessionDirectory?.sessionId ||
-          directory.path !== payload.sessionDirectory?.path ||
-          (payload.workspacePath !== undefined && payload.workspacePath !== group.path) ||
-          (payload.expectedRoot !== undefined && payload.expectedRoot !== directory.path)) {
+          typeof directory.path !== "string" || typeof payload.sessionDirectory?.path !== "string" ||
+          !samePath(directory.path, payload.sessionDirectory.path) ||
+          (payload.workspacePath !== undefined &&
+            (typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, group.path))) ||
+          (payload.expectedRoot !== undefined &&
+            (typeof payload.expectedRoot !== "string" || !samePath(payload.expectedRoot, directory.path)))) {
         throw fail("WORKSPACE_CHANGED", "The active session directory changed.");
       }
       if (channel.startsWith("fm.git.")) throw staleGit();
       return await requestRoot.run({ path: directory.path, name: path.basename(directory.path), session: true }, () => handler(payload));
     }
-    if (payload?.workspacePath !== undefined && payload.workspacePath !== workspace?.path) {
+    if (payload?.workspacePath !== undefined &&
+        (typeof workspace?.path !== "string" || typeof payload.workspacePath !== "string" ||
+          !samePath(payload.workspacePath, workspace.path))) {
       throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
     }
     if (isRemoteWorkspace(workspace) && channel !== "fm.link.open") {

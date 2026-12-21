@@ -2,11 +2,20 @@
 
 ## Session artifacts
 
-Choose the box in the activity bar to see the selected conversation's files,
-including conversations without a project. Group by file or turn; clear the
-last-N input for all turns. Select a retained version to compare it with the
-preceding one, reveal the current original, or save a new copy. The preview
-never substitutes the current disk file. Git and editor drafts are independent.
+Choose the box in the activity bar to see the selected conversation's artifacts
+in the file manager workbench. The view shares the top bar, sidebar width and
+collapse controls, and reuses the file manager's document tabs, turn grouping
+and preview surfaces for text, Markdown, tables, images, media, PDF, JSON and
+Git-style comparison.
+
+Artifacts are shown as a file/folder tree with Git-style `A` / `M` status for
+the first retained version and later revisions. Group by file or turn; clear the
+last-N input for all turns. When every artifact belongs to the current directory
+or workspace root the tree has no root headers; when an artifact lives outside
+it, the tree adds root folders for each workspace root or external location.
+Select a retained version to compare it with the preceding one, reveal the
+current original, or save a new copy. The preview never substitutes the current
+disk file. Git and editor drafts are independent.
 
 The host captures native writes, command deliveries under `PI_OUTPUT_DIR`
 and explicitly presented local files. It does not scan the project. The

@@ -94,8 +94,11 @@ export function watchWorkspace(onChange: (workspace: Workspace | null) => void) 
     unsubscribe();
     stopSession();
   };
-  return Object.assign(stop, { beforeOpen(callback: (workspace: Workspace | null) => void) {
-    afterRefresh = callback;
-    refresh();
-  } });
+  return Object.assign(stop, {
+    refresh,
+    beforeOpen(callback: (workspace: Workspace | null) => void) {
+      afterRefresh = callback;
+      refresh();
+    },
+  });
 }

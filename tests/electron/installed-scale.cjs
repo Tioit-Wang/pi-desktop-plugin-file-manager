@@ -23,7 +23,7 @@ module.exports = async function installedScale({ electron, executablePath, proje
   try {
     await host.call('settings.set', { locale: 'en' });
     await host.call('plugins.installFromPackage', { path: path.resolve(process.env.FM_PACKAGE), enable: true,
-      grantedPermissions: ['ui.view', 'fs.read', 'ui.contextCards', 'shell.openExternal'] });
+      grantedPermissions: ['ui.view', 'fs.read', 'ui.contextCards', 'shell.openExternal', 'session.artifacts.read', 'session.artifacts.preview'] });
     const plugin = (await host.call('plugins.list')).plugins.find(entry => entry.id === 'pi.file-manager');
     assert.equal(plugin.source, 'installed');
     sessionId = (await createSession(host, project, 'Component library')).id;
@@ -45,10 +45,17 @@ module.exports = async function installedScale({ electron, executablePath, proje
     await session.getByText('Component library', { exact: true }).click();
     await session.locator('[aria-current="page"]').waitFor();
     await shell.getByRole('button', { name: /^(Toggle side panel|切换侧边面板)/ }).first().click();
-    const [page] = await Promise.all([
-      app.waitForEvent('window', { timeout: 20000, predicate: candidate => candidate.url().includes('pi.file-manager') }),
-      shell.locator('.work-panel-launcher').getByRole('button', { name: /^(File Manager|文件管理器)$/ }).click(),
-    ]);
+    const matches = candidate => candidate.url().includes('pi.file-manager');
+    const opened = app.waitForEvent('window', { timeout: 20000, predicate: matches }).catch(() => null);
+    await shell.locator('.work-panel-launcher').getByRole('button', { name: /^(File Manager|文件管理器)$/ }).click();
+    let page = null;
+    const openDeadline = Date.now() + 20000;
+    while (!page && Date.now() < openDeadline) {
+      page = app.windows().find(matches) ?? null;
+      if (!page) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    page ??= await opened;
+    assert.ok(page, 'File Manager view did not open');
     assert.ok(page.url().includes('plugins/installed/'));
     page.setDefaultTimeout(20000);
     if (exercise) return await exercise(page, project);
@@ -69,7 +76,15 @@ module.exports = async function installedScale({ electron, executablePath, proje
     if (evidence) await Promise.all(app.windows().map((page, index) => page.screenshot({ path: path.join(evidence, `debug-${index}.png`), timeout: 2000 }).catch(() => null)));
     throw error;
   } finally {
-    const fallback = setTimeout(() => app.process().kill('SIGKILL'), 5000);
-    try { await app.close(); } finally { clearTimeout(fallback); }
+    const fallback = setTimeout(() => { try { app.process().kill('SIGKILL'); } catch {} }, 3000);
+    try {
+      await Promise.race([
+        app.close().catch(() => {}),
+        new Promise(resolve => setTimeout(resolve, 4000)),
+      ]);
+    } finally {
+      clearTimeout(fallback);
+      try { app.process()?.kill('SIGKILL'); } catch {}
+    }
   }
 };
