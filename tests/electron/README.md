@@ -162,17 +162,19 @@ test-selected path at the native dialog boundary; the copy is written by the
 real Host and its contents are checked. The OS reveal call is intercepted to
 assert its target without opening a Finder window.
 
-## 0.15.0 feature coverage
+## 0.16.0 feature coverage
 
 The recent file-manager work is covered by isolated Electron journeys against
 the production view, real plugin main process and a temporary PI-Desktop profile:
 
 - `verify-session-artifacts.cjs` (installed package, real Desktop): workbench
   top bar/sidebar/content layout, conditional artifact roots, A/M-only tree
-  rows, shared sidebar collapse, CSV table and Markdown preview reuse, version
-  switching and comparison, reveal/missing-original, Save As, turn grouping,
-  recent-turn filtering, binary handling, session isolation, all-inside trees
-  without roots, output-only trees, and temporary chats.
+  rows, tree/list layout switch beside refresh, tree-only expand/collapse all
+  for folders/roots/turns, flat list paths and selection, shared sidebar
+  collapse, CSV table and Markdown preview reuse, version switching and
+  comparison, reveal/missing-original, Save As, turn grouping, recent-turn
+  filtering, binary handling, session isolation, all-inside trees without
+  roots, output-only trees, and temporary chats.
 - `verify-session-directories.mjs` (installed package, real Desktop): project
   and session folder switching, top-bar notice/highlight expiry, draft guards,
   parked/restored drafts, same-name files across chats, temporary sessions,

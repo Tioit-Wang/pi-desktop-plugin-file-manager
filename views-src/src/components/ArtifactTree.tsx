@@ -1,6 +1,6 @@
-import { useCallback, useState, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import type { T } from "../i18n";
-import type { ArtifactStatus, ArtifactTree as ArtifactTreeModel, ArtifactTreeNode } from "../lib/artifactTree";
+import { artifactFolderKey, artifactRootKey, type ArtifactStatus, type ArtifactTree as ArtifactTreeModel, type ArtifactTreeNode } from "../lib/artifactTree";
 import { fileKey, type Artifact } from "../lib/sessionArtifacts";
 import { FileIcon } from "../lib/fileIcons";
 import { gitColor } from "../lib/git";
@@ -14,6 +14,8 @@ type Props = {
   activeFileKey: string | null;
   activeVersionId?: string | null;
   matchByFile: boolean;
+  collapsed: ReadonlySet<string>;
+  onToggle: (key: string) => void;
   onSelect: (item: Artifact) => void;
 };
 
@@ -25,23 +27,11 @@ function Chevron() {
   );
 }
 
-export function ArtifactTree({ t, tree, scope, statusOf, activeFileKey, activeVersionId, matchByFile, onSelect }: Props) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const toggle = useCallback((key: string) => {
-    setCollapsed(previous => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
-
-  const folderKey = (rootKey: string, path: string) => `${scope}:${rootKey}:${path}`;
-
+export function ArtifactTree({ t, tree, scope, statusOf, activeFileKey, activeVersionId, matchByFile, collapsed, onToggle, onSelect }: Props) {
   const renderNodes = (nodes: ArtifactTreeNode[], rootKey: string, depth: number) =>
     nodes.map((node, index) => {
       if (node.kind === "folder") {
-        const key = folderKey(rootKey, node.path);
+        const key = artifactFolderKey(scope, rootKey, node.path);
         const open = !collapsed.has(key);
         return (
           <div className="art-tree-folder" key={`folder:${node.path}:${index}`}>
@@ -52,7 +42,7 @@ export function ArtifactTree({ t, tree, scope, statusOf, activeFileKey, activeVe
               title={node.name}
               className="scm-group-toggle art-tree-toggle"
               style={{ "--art-depth": depth } as CSSProperties}
-              onClick={() => toggle(key)}
+              onClick={() => onToggle(key)}
             >
               <Chevron />
               <FileIcon name={node.name} isDirectory expanded={open} />
@@ -92,7 +82,7 @@ export function ArtifactTree({ t, tree, scope, statusOf, activeFileKey, activeVe
     });
 
   return (
-    <div className="art-tree" role="tree" aria-label={t("viewArtifacts")}>
+    <div className="art-tree" role="tree" aria-label={t("viewArtifacts")} data-artifact-layout="tree">
       {tree.roots.map(root => {
         if (!tree.showRoots) {
           return (
@@ -101,7 +91,7 @@ export function ArtifactTree({ t, tree, scope, statusOf, activeFileKey, activeVe
             </div>
           );
         }
-        const key = `${scope}:root:${root.key}`;
+        const key = artifactRootKey(scope, root.key);
         const open = !collapsed.has(key);
         return (
           <div className={`art-tree-root${root.current ? " is-current" : ""}`} key={root.key}>
@@ -112,7 +102,7 @@ export function ArtifactTree({ t, tree, scope, statusOf, activeFileKey, activeVe
               title={root.path || root.name}
               className="scm-group-toggle art-tree-toggle art-tree-root-toggle"
               style={{ "--art-depth": 0 } as CSSProperties}
-              onClick={() => toggle(key)}
+              onClick={() => onToggle(key)}
             >
               <Chevron />
               <FileIcon name={root.name} isDirectory expanded={open} />

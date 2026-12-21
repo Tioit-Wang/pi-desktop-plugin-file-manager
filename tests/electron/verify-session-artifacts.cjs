@@ -77,7 +77,9 @@ for (const [name, data] of files) fs.writeFileSync(path.join(process.env.PI_OUTP
     const csv = '门店,订单量,销售额（元）\n东区,126,18420\n西区,98,13600\n';
     const updated = csv.replace('98,13600', '105,14350') + '南区,83,12060\n';
     await turn(first, '整理门店订单，生成销售日报和汇总说明。', [
-      ['Write', { path: 'summary.md', content: '# 门店销售日报\n\n按门店汇总订单量和销售额。\n' }], generate(csv, true),
+      ['Write', { path: 'summary.md', content: '# 门店销售日报\n\n按门店汇总订单量和销售额。\n' }],
+      ['Write', { path: 'reports/detail.md', content: '# 门店明细\n\n按门店列出的明细说明。\n' }],
+      generate(csv, true),
     ]);
     await turn(first, '核对统计口径，暂不改动文件。', []);
     await turn(first, '更正西区数据，补上南区，再生成一次日报。', [generate(updated)]);
@@ -179,6 +181,11 @@ async function verify() {
       assert.equal(await page.getByText(/The workspace changed|工作区已切换/).count(), 0, 'stale workspace error must not appear');
     };
     const fileRow = name => page.locator('.art-tree-file').filter({ hasText: name }).first();
+    const sidebarActions = () => page.locator('#fm-sidebar .fm-side-actions');
+    const treeModeButton = () => sidebarActions().getByRole('button', { name: /树形|Tree/ });
+    const listModeButton = () => sidebarActions().getByRole('button', { name: /列表|List/ });
+    const expandToggle = () => sidebarActions().locator('.art-expand-toggle');
+    const listRow = name => page.locator('.art-list-file').filter({ hasText: name }).first();
     const csvTable = () => page.locator('.art-preview-stage table.dt-table');
     const csvCell = value => csvTable().locator('td').filter({ hasText: value }).first();
     const waitCsv = async (...cells) => {
@@ -210,6 +217,65 @@ async function verify() {
     const treeText = await page.locator('#fm-sidebar').innerText();
     assert.doesNotMatch(treeText, /文件变动|命令产物|File change|Command output/);
     await shot('tree-roots');
+
+    // Header controls: layout switch next to refresh; expand/collapse all only in tree layout.
+    const layoutAdjacentToRefresh = await sidebarActions().evaluate(el => {
+      const refresh = [...el.querySelectorAll('button')].find(button => /刷新|Refresh/.test(button.getAttribute('aria-label') || ''));
+      return !!refresh && refresh.previousElementSibling?.classList.contains('art-layout-switch');
+    });
+    assert.equal(layoutAdjacentToRefresh, true, 'tree/list switch must sit next to refresh');
+    await treeModeButton().waitFor();
+    await listModeButton().waitFor();
+    await expandToggle().waitFor();
+    assert.equal(await treeModeButton().getAttribute('aria-pressed'), 'true', 'tree layout is active by default');
+    assert.equal(await listModeButton().getAttribute('aria-pressed'), 'false', 'list layout is inactive by default');
+    assert.match(await expandToggle().getAttribute('aria-label'), /全部收起|Collapse all/);
+
+    const reportsToggle = page.locator('.art-tree-folder > .art-tree-toggle').filter({ hasText: 'reports' }).first();
+    await reportsToggle.waitFor();
+    assert.equal(await reportsToggle.getAttribute('aria-expanded'), 'true');
+    await reportsToggle.click();
+    await page.locator('.art-tree-folder > .art-tree-toggle[aria-expanded="false"]').filter({ hasText: 'reports' }).waitFor();
+    assert.equal(await fileRow('detail.md').count(), 0, 'collapsed folder hides its artifact row');
+    assert.match(await expandToggle().getAttribute('aria-label'), /全部展开|Expand all/);
+    await expandToggle().click();
+    await fileRow('detail.md').waitFor();
+    assert.match(await expandToggle().getAttribute('aria-label'), /全部收起|Collapse all/);
+
+    await expandToggle().click();
+    await page.locator('.art-tree-root-toggle[aria-expanded="false"]').first().waitFor();
+    assert.equal(await page.locator('.art-tree-file').count(), 0, 'collapse all hides every tree file row');
+    assert.match(await expandToggle().getAttribute('aria-label'), /全部展开|Expand all/);
+    await expandToggle().click();
+    await fileRow('summary.md').waitFor();
+    await fileRow('daily.csv').waitFor();
+    await fileRow('detail.md').waitFor();
+    assert.match(await expandToggle().getAttribute('aria-label'), /全部收起|Collapse all/);
+
+    // List layout: flat paths, A/M status, selection and preview.
+    await listModeButton().click();
+    await page.locator('.art-list-view').waitFor();
+    assert.equal(await treeModeButton().getAttribute('aria-pressed'), 'false');
+    assert.equal(await listModeButton().getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.art-tree').count(), 0, 'list layout replaces the tree');
+    assert.equal(await page.locator('.art-tree-root-toggle').count(), 0);
+    assert.equal(await expandToggle().count(), 0, 'expand/collapse all is shown only in tree layout');
+    await listRow('detail.md').waitFor();
+    assert.equal(await listRow('summary.md').locator('.scm-status').innerText(), 'A');
+    assert.equal(await listRow('daily.csv').locator('.scm-status').innerText(), 'M');
+    assert.equal(await listRow('detail.md').locator('.art-list-path').innerText(), 'sales/reports/detail.md');
+    assert.equal(await listRow('daily.csv').locator('.art-list-path').innerText(), 'outputs/daily.csv');
+    await shot('list');
+    await listRow('detail.md').click();
+    await page.locator('.art-preview-stage .md-body').filter({ hasText: '门店明细' }).waitFor();
+    await listRow('daily.csv').click();
+    await waitCsv('南区', '105', '12060');
+    assert.equal(await listRow('daily.csv').getAttribute('data-selected'), 'true', 'list marks the selected artifact');
+    await treeModeButton().click();
+    await page.locator('.art-tree').waitFor();
+    assert.equal(await page.locator('.art-list-view').count(), 0, 'tree layout replaces the list');
+    await fileRow('daily.csv').waitFor();
+    assert.equal(await fileRow('daily.csv').getAttribute('data-selected'), 'true', 'selection survives switching back to tree');
 
     // Preview reuses the file-manager CSV table and Markdown viewer.
     await waitCsv('南区', '105', '12060');
@@ -274,6 +340,24 @@ async function verify() {
     await fileRow('daily.csv').click();
     await waitCsv('南区', '105', '12060');
 
+    // Turn grouping also works in list layout, including the recent-turn filter.
+    await listModeButton().click();
+    await page.locator('.art-list-view').first().waitFor();
+    assert.equal(await page.locator('.art-tree').count(), 0, 'turn list replaces turn trees');
+    assert.ok(await page.locator('.art-turn-group').count() > 0, 'turn groups remain in list layout');
+    await page.locator('.art-recent input').fill('2');
+    await listRow('daily.csv').waitFor();
+    await page.locator('.art-recent input').fill('');
+    await listRow('data.bin').waitFor();
+    await listRow('data.bin').click();
+    await previewMessage(/二进制|Binary/);
+    await listRow('daily.csv').click();
+    await waitCsv('南区', '105', '12060');
+    assert.equal(await listRow('daily.csv').getAttribute('data-selected'), 'true');
+    await shot('turns-list');
+    await treeModeButton().click();
+    await page.locator('.art-tree').first().waitFor();
+
     // Save As and version toggle in turns mode.
     const copy = path.join(temp, 'export.csv');
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, copy);
@@ -300,6 +384,7 @@ async function verify() {
     await fileRow('inside-note.md').waitFor();
     assert.equal(await page.locator('.art-tree-root-toggle').count(), 0, 'all-inside tree must omit root headers');
     await page.locator('.art-preview-stage').filter({ hasText: '项目内说明' }).waitFor();
+    assert.equal(await expandToggle().isDisabled(), true, 'expand/collapse all disables when no tree node can collapse');
     await shot('inside-only');
 
     await select(loose);
@@ -316,7 +401,7 @@ async function verify() {
     assert.deepEqual(looseRoots, ['outputs']);
     await assertNoWorkspaceError();
     await shot('no-project');
-    console.log(`Session artifacts: ${bundled ? 'bundled' : 'installed'} workbench layout, tree roots/A-M, shared sidebar/viewers, snapshots, diff, real turns, binary, reveal, export, root rules and isolation passed.`);
+    console.log(`Session artifacts: ${bundled ? 'bundled' : 'installed'} workbench layout, tree roots/A-M, tree/list toggle, expand/collapse all, shared sidebar/viewers, snapshots, diff, real turns, binary, reveal, export, root rules and isolation passed.`);
   } catch (error) {
     console.error('Session artifact E2E failed:', error);
     if (app && evidence) await Promise.all(app.windows().map((page, index) => page.screenshot({ path: path.join(evidence, `debug-${index}.png`), timeout: 2500 }).catch(() => null)));

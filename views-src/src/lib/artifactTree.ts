@@ -19,6 +19,7 @@ export type ArtifactRoot = {
   children: ArtifactTreeNode[];
 };
 export type ArtifactTree = { showRoots: boolean; roots: ArtifactRoot[] };
+export type ArtifactListEntry = { item: Artifact; name: string; path: string };
 export type ArtifactTreeContext = {
   currentPath?: string | null;
   currentName?: string | null;
@@ -287,6 +288,54 @@ export function buildArtifactTree(items: Artifact[], context: ArtifactTreeContex
     }));
 
   return { showRoots: roots.some(root => !root.current), roots };
+}
+
+/** Shared collapse keys so a single control can expand or collapse every tree. */
+export function artifactFolderKey(scope: string, rootKey: string, path: string): string {
+  return `${scope}:${rootKey}:${path}`;
+}
+
+export function artifactRootKey(scope: string, rootKey: string): string {
+  return `${scope}:root:${rootKey}`;
+}
+
+export function artifactTreeCollapseKeys(tree: ArtifactTree, scope: string): string[] {
+  const keys: string[] = [];
+  const collect = (nodes: ArtifactTreeNode[], rootKey: string) => {
+    for (const node of nodes) {
+      if (node.kind !== "folder") continue;
+      keys.push(artifactFolderKey(scope, rootKey, node.path));
+      collect(node.children, rootKey);
+    }
+  };
+  for (const root of tree.roots) {
+    if (tree.showRoots) keys.push(artifactRootKey(scope, root.key));
+    collect(root.children, root.key);
+  }
+  return keys;
+}
+
+/** Flatten a tree for the list layout, keeping root names when roots are shown. */
+export function flattenArtifactTree(tree: ArtifactTree): ArtifactListEntry[] {
+  const entries: ArtifactListEntry[] = [];
+  const walk = (nodes: ArtifactTreeNode[], rootName: string | null, directory: string) => {
+    for (const node of nodes) {
+      if (node.kind === "folder") {
+        walk(node.children, rootName, directory ? `${directory}/${node.name}` : node.name);
+        continue;
+      }
+      const relative = directory ? `${directory}/${node.name}` : node.name;
+      entries.push({
+        item: node.item,
+        name: node.name,
+        path: rootName ? `${rootName}/${relative}` : relative,
+      });
+    }
+  };
+  for (const root of tree.roots) {
+    walk(root.children, tree.showRoots ? root.name : null, "");
+  }
+  return entries;
 }
 
 /** A = first retained version; M = any later retained version. */

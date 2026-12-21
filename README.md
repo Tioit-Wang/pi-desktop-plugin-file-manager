@@ -9,7 +9,10 @@ and preview surfaces for text, Markdown, tables, images, media, PDF, JSON and
 Git-style comparison.
 
 Artifacts are shown as a file/folder tree with Git-style `A` / `M` status for
-the first retained version and later revisions. Group by file or turn; clear the
+the first retained version and later revisions. Use the tree/list switch beside
+the sidebar refresh button to choose a flat list; tree layout adds an
+expand-all/collapse-all button for roots, folders and turn groups. List rows
+keep root-qualified paths when roots are shown. Group by file or turn; clear the
 last-N input for all turns. When every artifact belongs to the current directory
 or workspace root the tree has no root headers; when an artifact lives outside
 it, the tree adds root folders for each workspace root or external location.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.0
+
+- Add a tree/list layout switch for Session artifacts beside the sidebar refresh button. List layout keeps flat file paths, A/M status, version selection and previews.
+- Add an expand-all/collapse-all toggle to the Session artifacts sidebar header in tree layout; it coordinates root folders, nested folders and turn groups, and disables when nothing can collapse. Cover both layouts and the tree-only control in the Electron session-artifact E2E.
 ## 0.15.0
 
 - Add Session artifacts: per-conversation history, recent turns, snapshot previews, comparison, reveal and Save As.
