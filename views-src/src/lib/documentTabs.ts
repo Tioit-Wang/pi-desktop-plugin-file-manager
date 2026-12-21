@@ -8,12 +8,28 @@ type Tab = { file: OpenFile; dirty: boolean; changed: boolean; mode?: ViewerMode
 /** Ordered by first open, not by last activation. The active view is the only live editor. */
 export function useDocumentTabs() {
   const store = useRef(new Map<string, Tab>());
+  const drafts = useRef(new Map<string, { tabs: Tab[]; active: string | null }>());
   const key = useRef<string | null>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const api = useRef({
     get active() { return key.current === null ? undefined : store.current.get(key.current); },
     get tabs() { return [...store.current.values()]; },
     get(path: string) { return store.current.get(path); },
+    park(directory: string) {
+      const tabs = [...store.current.values()].filter(tab => tab.dirty);
+      if (!tabs.length) return false;
+      drafts.current.set(directory, { tabs, active: key.current });
+      return true;
+    },
+    hasDrafts(directory: string) { return drafts.current.has(directory); },
+    restore(directory: string) {
+      const saved = drafts.current.get(directory);
+      if (!saved) return;
+      drafts.current.delete(directory);
+      store.current = new Map(saved.tabs.map(tab => [tab.file.path, tab]));
+      key.current = saved.active && store.current.has(saved.active) ? saved.active : saved.tabs[0].file.path;
+      redraw();
+    },
     clear() { store.current.clear(); key.current = null; redraw(); },
     load(file: OpenFile) {
       const old = store.current.get(file.path);

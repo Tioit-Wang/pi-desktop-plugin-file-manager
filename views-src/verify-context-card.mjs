@@ -187,9 +187,9 @@ try {
     matchMedia: () => ({ matches: false }),
     pluginBridge: {
       invoke: async (ch) => {
-        if (ch === "workspace.get") {
+        if (ch === "fm.workspace") {
           getCount++;
-          return new Promise((resolve) => { releaseGet = resolve; });
+          return new Promise((resolve) => { releaseGet = root => resolve({ ok: true, root }); });
         }
         if (ch === "app.getAppearance") {
           return new Promise((resolve) => { releaseAppearance = resolve; });
@@ -200,27 +200,35 @@ try {
     },
   };
   try {
-    const stopWatch = watchWorkspace((next) => observed.push(next?.path ?? null));
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const stopWatch = watchWorkspace((next) => observed.push(next?.sessionDirectory?.path ?? next?.path ?? null));
     assert.equal(getCount, 1);
     wsListeners.get("workspace:changed")?.({ path: "/project-b", projectId: "b", roots: [{ path: "/project-b", primary: true }] });
-    assert.deepEqual(observed, ["/project-b"], "workspace:changed pushes immediately without waiting for poll");
-    // Resolve the stale in-flight poll with Project A — must NOT overwrite Project B!
+    assert.deepEqual(observed, [], "a bare project event cannot replace the enriched session snapshot");
     releaseGet({ path: "/project-a", projectId: "a", roots: [{ path: "/project-a", primary: true }] });
-    await new Promise((r) => setTimeout(r, 10));
+    await settle();
+    assert.equal(getCount, 2);
+    releaseGet({ path: "/project-b", projectId: "b" });
+    await settle();
     assert.deepEqual(observed, ["/project-b"], "stale workspace poll resolving after newer push is discarded");
     // Lightweight workspace:changed signal while a poll is in flight queues a fresh re-read.
     wsListeners.get("workspace:changed")?.(null);
-    assert.equal(getCount, 2);
+    assert.equal(getCount, 3);
     const stalePollRelease = releaseGet;
     wsListeners.get("workspace:changed")?.(null);
     stalePollRelease({ path: "/project-stale", projectId: "stale", roots: [{ path: "/project-stale", primary: true }] });
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(getCount, 3, "lightweight push during in-flight poll triggers a fresh poll");
+    await settle();
+    assert.equal(getCount, 4, "lightweight push during in-flight poll triggers a fresh poll");
     assert.deepEqual(observed, ["/project-b"], "invalidated in-flight poll result is not applied");
     releaseGet({ path: "/project-c", projectId: "c", roots: [{ path: "/project-c", primary: true }] });
-    await new Promise((r) => setTimeout(r, 10));
+    await settle();
     assert.deepEqual(observed, ["/project-b", "/project-c"]);
+    wsListeners.get("session:activated")?.({ sessionId: "two" });
+    releaseGet({ path: "/project-c", projectId: "c", sessionDirectory: { sessionId: "two", path: "/scratch/two" } });
+    await settle();
+    assert.deepEqual(observed, ["/project-b", "/project-c", "/scratch/two"]);
     stopWatch();
+    assert.equal(wsListeners.has("session:activated"), false);
 
     const stopAppearance = watchAppearance((_a, base, locale) => observedAppearance.push(`${base}:${locale}`));
     wsListeners.get("appearance:changed")?.({ base: "light", locale: "zh-CN" });

@@ -441,6 +441,7 @@ export function isConflict(response: WriteResponse): response is ConflictFailure
 
 export const channels = {
   hello: "fm.hello",
+  workspace: "fm.workspace",
   prefsGet: "fm.prefs.get",
   prefsSet: "fm.prefs.set",
   list: "fm.list",

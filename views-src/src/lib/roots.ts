@@ -16,10 +16,12 @@
 import { baseNameOf } from "./format";
 
 /** 宿主给的单个 folder root；也是唯一允许作为包含基点的东西。 */
-export type WorkspaceRoot = { path: string; name: string; primary: boolean };
+export type WorkspaceRoot = { path: string; name: string; primary: boolean; session?: boolean };
+export type SessionDirectory = { sessionId: string; path: string };
 
 /** workspace.get() / workspace:changed 的载荷（后两个字段老宿主不送）。 */
 export type ProjectWorkspace = {
+  sessionDirectory?: SessionDirectory;
   path: string;
   name: string;
   /** 活动项目组的稳定 id；缺省时按主根路径记忆。 */
@@ -99,6 +101,15 @@ export function normalizeRoots(workspace: ProjectWorkspace): WorkspaceRoot[] {
   ];
 }
 
+export function browsingRoots(workspace: ProjectWorkspace, sessionName: string): WorkspaceRoot[] {
+  const project = normalizeRoots(workspace);
+  const directory = workspace.sessionDirectory;
+  if (!directory || workspace.remote) return project;
+  const session = { path: directory.path, name: sessionName, primary: false, session: true };
+  if (samePath(directory.path, workspace.path)) return [session];
+  return [...project, session];
+}
+
 /** 主根：宿主标了 primary 的那个；一个都没标就按组顺序取第一个。 */
 export function primaryRootOf(roots: WorkspaceRoot[]): WorkspaceRoot | null {
   return roots.find((entry) => entry.primary === true) ?? roots[0] ?? null;
@@ -142,6 +153,9 @@ export function relativeInside(parent: string, child: string): string | null {
 export function findRootForPath(roots: WorkspaceRoot[], absolutePath: string): RootHit | null {
   const exact = matchRoot(roots, absolutePath);
   if (exact) return { root: exact, rel: "" };
+  const session = roots.find(entry => entry.session);
+  const sessionPath = session && relativeInside(session.path, absolutePath);
+  if (session && sessionPath != null) return { root: session, rel: sessionPath };
   for (const root of roots) {
     const rel = relativeInside(root.path, absolutePath);
     if (rel !== null) return { root, rel };

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "./lib/bridge";
+import { bindDirectory, invoke } from "./lib/bridge";
 import { applyBase, watchAppearance, type Base, type Locale as HostLocale } from "./lib/appearance";
-import { watchWorkspace, workspaceKey, type Workspace } from "./lib/workspace";
+import { projectGroupKey, sessionKey, watchWorkspace, workspaceKey, type Workspace } from "./lib/workspace";
 import { channels, failureMessage, isConflict, type DeleteResponse, type EditorOption, type EditorsResponse, type Failure, type FileEntry, type GitSummary, type HelloResponse, type ListResponse, type Prefs, type PrefsResponse, type ReadRequest, type ReadResponse, type RepoContext, type SearchHit, type SearchResponse, type WriteRequest, type WriteResponse } from "./lib/rpc";
 import { gitColor, gitGlyph, gitSummaryText, gitTitle } from "./lib/git";
 import { useTreeWatch } from "./lib/useTreeWatch";
 import { baseNameOf, childPath, formatSize, parentOf } from "./lib/format";
-import { absoluteFullPath, absolutePathOf, findRootForPath, hostActionPath, normalizeRoots, primaryRootOf, projectKeyOf, rememberProjectRoot, resolveSelectedRoot, samePath, type WorkspaceRoot } from "./lib/roots";
+import { absoluteFullPath, absolutePathOf, browsingRoots, findRootForPath, hostActionPath, primaryRootOf, projectKeyOf, rememberProjectRoot, resolveSelectedRoot, samePath, type WorkspaceRoot } from "./lib/roots";
 
 import { makeT, type T } from "./i18n";
 import { MODE_LABEL, resolveViewer, type ViewerMode } from "./lib/viewers";
@@ -76,6 +76,12 @@ export default function App() {
   const t: T = useMemo(() => makeT(hostLocale), [hostLocale]);
 
   const [root, setRoot] = useState<Workspace | null>(null);
+  const [sessionSelected, setSessionSelected] = useState(false);
+  const [noticePath, setNoticePath] = useState<string | null>(null);
+  const lastDirectory = useRef<string | undefined>(undefined);
+  const requestSequence = useRef(0);
+  const pendingRoots = useRef(new Set<string>());
+  const [draftParked, setDraftParked] = useState(false);
   const workspaceRef = useRef<Workspace | null>(null);
   const remoteReadOnly = root?.path.startsWith("remote-project:") === true;
   const [directories, setDirectories] = useState<Map<string, DirState>>(new Map());
@@ -171,13 +177,11 @@ export default function App() {
   /** 宿主请求（入口查询串 / view:open 推送）统一走它。 */
   const hostOpenRef = useRef<(request: HostOpenRequest) => void>(() => {});
   /** 宿主请求在 ready 之前到达时先排队，见下面 ready 的 flush effect。 */
-  const pendingHostOpenRef = useRef<HostOpenRequest | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<{ request: HostOpenRequest; key: string | null; sequence: number } | null>(null);
   /** 组已经到过，但偏好还没到手：那一份先压着，由 hello 放出去。 */
   const pendingWorkspaceRef = useRef<Workspace | null | undefined>(undefined);
   /** hello 回来过（偏好与 root 记忆都知道了）。 */
   const prefsLoadedRef = useRef(false);
-  /** 组走完第一轮 applyWorkspace 之前，宿主请求先排队（见 ready 的 flush effect）。 */
-  const readyRef = useRef(false);
   /**
    * 已经应用过的组身份，用来吃掉首次的重复投递（workspace.get 与 hello 并发）。
    * 初值刻意是 undefined 而不是 null：null 是「没有打开项目」这个合法身份。
@@ -206,19 +210,34 @@ export default function App() {
   rootRef.current = root;
 
   // 组里全部 folder root（宿主没给 roots 时只有一个，就是主根）。
-  const roots = useMemo(() => (root ? normalizeRoots(root) : []), [root]);
+  const roots = useMemo(() => (root ? browsingRoots(root, t("sessionDirectory")) : []), [root, t]);
   /**
    * 当前浏览的那个 root：记忆里的路径必须命中组里的 roots，否则退回主根。
    * 选择不额外存一份 state —— prefs.projectRoots 是唯一真相（main.js 也按它
    * 推导包含基点），视图只是把它翻译成名字与路径。
    */
   const activeRoot = useMemo(
-    () => (root ? resolveSelectedRoot(roots, prefs.projectRoots[projectKeyOf(root)]) : null),
-    [prefs.projectRoots, root, roots],
+    () => sessionSelected ? roots.find(entry => entry.session) ?? null :
+      root ? resolveSelectedRoot(roots.filter(entry => !entry.session), prefs.projectRoots[projectKeyOf(root)]) : null,
+    [prefs.projectRoots, root, roots, sessionSelected],
   );
   /** 头部的名字：看到哪个 folder 就显示哪个。 */
   const headerName = activeRoot?.name ?? root?.name ?? t("title");
   const rootCount = roots.length;
+  const switchNotice = activeRoot && noticePath === activeRoot.path
+    ? activeRoot.session ? t("sessionSwitched") : t("projectSwitched", { name: activeRoot.name })
+    : null;
+
+  useEffect(() => {
+    const path = activeRoot?.path;
+    if (!path) return;
+    const previous = lastDirectory.current;
+    lastDirectory.current = path;
+    if (!previous || samePath(previous, path)) return;
+    setNoticePath(path);
+    const timer = window.setTimeout(() => setNoticePath(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [activeRoot?.path]);
 
   // 当前基点写给工具回调（宿主请求要先比对「要不要切」）。
   activeRootRef.current = activeRoot;
@@ -230,6 +249,37 @@ export default function App() {
    */
   const switchable = ready && rootCount > 1 && Boolean(activeRoot);
 
+  const captureTab = useCallback(() => {
+    const tab = documents.active;
+    if (tab?.file.kind === 'text' && handleRef.current) tab.editor = handleRef.current.capture();
+  }, [documents]);
+
+  const persistProjectRoot = useCallback(async (workspace: Workspace, target: WorkspaceRoot) => {
+    const key = projectKeyOf(workspace);
+    const revision = revisionRef.current;
+    const sequence = requestSequence.current;
+    pendingRoots.current.add(key);
+    const response = await invoke<PrefsResponse>(channels.prefsSet, {
+      partial: { projectRoots: { [key]: target.path } }, workspacePath: workspace.path,
+    }).catch(() => null);
+    if (revision !== revisionRef.current || sequence !== requestSequence.current) return false;
+    if (!response?.ok) {
+      setError(tRef.current('switchFailed'));
+      return false;
+    }
+    pendingRoots.current.delete(key);
+    const projectRoots = rememberProjectRoot(prefsRef.current.projectRoots, key, target.path);
+    prefsRef.current = { ...prefsRef.current, projectRoots };
+    setPrefs(previous => ({ ...previous, projectRoots }));
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (!draftParked) return;
+    const timer = window.setTimeout(() => setDraftParked(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [draftParked]);
+
   /**
    * 换项目 / 换基点共用的一段：树、展开、选中、搜索、打开的文件全部重来。
    * revision 递增让还在飞的目录列表结果作废（见 loadDirectory 的守卫）。
@@ -237,6 +287,7 @@ export default function App() {
   const resetExplorer = useCallback(() => {
     revisionRef.current += 1;
     openTokenRef.current += 1;
+    openPathRef.current = null;
     setOpeningPath(null);
     setDirectories(new Map());
     setExpanded(new Set());
@@ -259,6 +310,7 @@ export default function App() {
     directoryRequests.current.clear();
     setExpanding(false);
     setMenu(null);
+    setRootMenu(null);
     setConfirmDelete(null);
     setPrompt(null);
   }, []);
@@ -272,13 +324,37 @@ export default function App() {
     (workspace: Workspace | null) => {
       const key = workspaceKey(workspace);
       if (key === appliedKeyRef.current) return;
+      const previous = workspaceRef.current;
+      const priorSession = sessionKey(previous);
+      const nextSession = sessionKey(workspace);
+      const wasSession = activeRootRef.current?.session;
+      const sameGroup = workspace && projectGroupKey(previous) === projectGroupKey(workspace);
+      const restore = Boolean(nextSession && documents.hasDrafts(nextSession));
+      const keepProject = sameGroup && !wasSession && (!restore || documents.tabs.some(tab => tab.dirty));
       appliedKeyRef.current = key;
       workspaceRef.current = workspace;
       setRoot(workspace);
+      if (keepProject) return;
+      if (priorSession && wasSession) {
+        captureTab();
+        setDraftParked(documents.park(priorSession));
+      } else setDraftParked(false);
+      const directory = workspace?.sessionDirectory;
+      const session = Boolean(directory && workspace && (restore || samePath(directory.path, workspace.path)));
+      const available = workspace ? browsingRoots(workspace, tRef.current('sessionDirectory')) : [];
+      const selected = session ? available.find(entry => entry.session) : workspace ?
+        resolveSelectedRoot(available.filter(entry => !entry.session), prefsRef.current.projectRoots[projectKeyOf(workspace)]) : null;
+      activeRootRef.current = selected ?? null;
+      bindDirectory(session ? directory : workspace?.remote ? undefined : selected?.path);
+      setSessionSelected(session);
+      setNoticePath(null);
       resetExplorer();
-      if (workspace) void loadRef.current("", true);
+      if (restore && nextSession) documents.restore(nextSession);
+      if (workspace && selected && !session && pendingRoots.current.has(projectKeyOf(workspace))) {
+        void persistProjectRoot(workspace, selected).then(ok => { if (ok) void loadRef.current('', true); });
+      } else if (workspace) void loadRef.current("", true);
     },
-    [resetExplorer],
+    [captureTab, documents, persistProjectRoot, resetExplorer],
   );
 
   applyRef.current = applyWorkspace;
@@ -302,7 +378,7 @@ export default function App() {
     // 有未保存内容时先走守卫。
     // 依赖保持为空：watchWorkspace 订阅时会立刻发一次首次结果，若把 t 放进
     // 依赖，切换语言就会重订阅并再次触发「工作区变化」，把树和文件全清掉。
-    return watchWorkspace((workspace) => {
+    const stop = watchWorkspace((workspace) => {
       // 偏好（含 root 记忆）还没到手就先压着：基点是由记忆决定的，拿着空记忆
       // 去恢复会加载错目录、还会把用户的选择冲掉。hello 回来后由它放出去。
       if (!prefsLoadedRef.current) {
@@ -312,6 +388,10 @@ export default function App() {
       // 与 0.4.0 一致：换项目时若有未保存的改动，先问一句（换基点走的是另一个
       // 入口，它自己带守卫，见 switchRoot / applyHostOpen）。
       const apply = () => applyRef.current(workspace);
+      if (activeRootRef.current?.session || projectGroupKey(workspaceRef.current) === projectGroupKey(workspace)) {
+        apply();
+        return;
+      }
       const paths = documents.tabs.filter(tab => tab.dirty).map(tab => tab.file.path);
       if (paths.length) {
         pendingRef.current = apply;
@@ -320,22 +400,14 @@ export default function App() {
       }
       apply();
     });
+    const stopOpen = watchHostOpenRequests(request => {
+      const sequence = ++requestSequence.current;
+      stop.beforeOpen(workspace => {
+        if (sequence === requestSequence.current) setPendingOpen({ request, key: workspaceKey(workspace), sequence });
+      });
+    });
+    return () => { stopOpen(); stop(); bindDirectory(); };
   }, []);
-
-  useEffect(
-    () =>
-      watchHostOpenRequests((request) => {
-        // 组与偏好还没到手：先排队。此时既不知道主根是谁，也判不出「组内绝对
-        // 路径该落在哪个 root」——把它当项目外路径放行会绕过根内包含校验。
-        // 放行在下面 ready 的 effect 里。
-        if (!readyRef.current) {
-          pendingHostOpenRef.current = request;
-          return;
-        }
-        hostOpenRef.current(request);
-      }),
-    [],
-  );
 
   // 首次加载：拿偏好、root 记忆与项目组。
   // 这一步必须是「应用项目组」的唯一发令枪之一（另一处是上面的轮询回调）：
@@ -346,6 +418,7 @@ export default function App() {
       try {
         const hello = await invoke<HelloResponse>(channels.hello);
         if (hello?.ok) {
+          prefsRef.current = hello.prefs;
           setPrefs(hello.prefs);
           workspace = hello.root;
         }
@@ -358,9 +431,8 @@ export default function App() {
       pendingWorkspaceRef.current = undefined;
       // 轮询先回来的那份更权威（它就是 workspace.get 的原始结果）；它缺席时
       // 才用 hello 自己带的（组 + 主根 + 选中的 root 记忆）。
-      const first = queued ?? workspace;
+      const first = queued === undefined ? workspace : queued;
       applyRef.current(first);
-      readyRef.current = true;
       setReady(true);
     })();
   }, []);
@@ -389,11 +461,12 @@ export default function App() {
   // ready 之后才放行排队的宿主请求：这个 effect 在应用完项目组的那次渲染之后
   // 才跑，所以 applyHostOpen 读到的组、基点与偏好都是最新的。
   useEffect(() => {
-    if (!ready) return;
-    const pending = pendingHostOpenRef.current;
-    pendingHostOpenRef.current = null;
-    if (pending) hostOpenRef.current(pending);
-  }, [ready]);
+    if (!ready || !pendingOpen) return;
+    setPendingOpen(null);
+    if (pendingOpen.sequence === requestSequence.current && pendingOpen.key === workspaceKey(root)) {
+      hostOpenRef.current(pendingOpen.request);
+    }
+  }, [ready, root, pendingOpen]);
 
   // ── 目录操作 ─────────────────────────────────────────────────────────────
 
@@ -536,11 +609,6 @@ export default function App() {
    * 打开一个路径。只要 path：宿主请求打开的可能是项目之外的绝对路径（会话
    * 临时目录 / 附件），它没有对应的树条目。
    */
-  const captureTab = useCallback(() => {
-    const tab = documents.active;
-    if (tab?.file.kind === 'text' && handleRef.current) tab.editor = handleRef.current.capture();
-  }, [documents]);
-
   const openEntry = useCallback(
     async (entry: { path: string }, fromWatch = false, reload = false) => {
       if (!fromWatch) dispatchReview({ type: "document" });
@@ -668,31 +736,29 @@ export default function App() {
     async (target: WorkspaceRoot): Promise<boolean> => {
       const workspace = rootRef.current;
       if (!workspace) return false;
-      const revision = revisionRef.current;
-      const memory = rememberProjectRoot(
-        prefsRef.current.projectRoots,
-        projectKeyOf(workspace),
-        target.path,
-      );
-      const response = await invoke<PrefsResponse>(channels.prefsSet, {
-        partial: { projectRoots: memory },
-      }).catch(() => null);
-      if (revision !== revisionRef.current) return false;
-      if (!response || !response.ok) {
-        setError(tRef.current("switchFailed"));
-        return false;
+      const expected = requestSequence.current;
+      const key = projectKeyOf(workspace);
+      const project = resolveSelectedRoot(roots.filter(entry => !entry.session), prefsRef.current.projectRoots[key]);
+      if (!target.session && (project?.path !== target.path || pendingRoots.current.has(key))) {
+        if (!await persistProjectRoot(workspace, target)) return false;
       }
-      setPrefs((prev) => ({ ...prev, projectRoots: memory }));
+      bindDirectory(target.session ? workspace.sessionDirectory : workspace.remote ? undefined : target.path);
+      activeRootRef.current = target;
+      setSessionSelected(Boolean(target.session));
       resetExplorer();
+      const directory = sessionKey(workspace);
+      if (target.session && directory) documents.restore(directory);
+      const activated = revisionRef.current;
       await loadRef.current("", true);
-      return true;
+      return activated === revisionRef.current && expected === requestSequence.current;
     },
-    [resetExplorer],
+    [documents, persistProjectRoot, resetExplorer, roots],
   );
 
   /** 切换器里点了一个 folder：照旧先过脏缓冲守卫，取消就什么都不改。 */
   const switchRoot = (target: WorkspaceRoot) => {
     if (!activeRoot || samePath(activeRoot.path, target.path)) return;
+    requestSequence.current++;
     withGuard(() => void activateRoot(target), true);
   };
 
@@ -719,7 +785,7 @@ export default function App() {
     roots.map((entry) => ({
       kind: "item",
       label: entry.name,
-      hint: entry.primary ? t("primaryRoot") : undefined,
+      hint: entry.primary ? t(root?.sessionDirectory ? "projectDirectory" : "primaryRoot") : undefined,
       icon: activeRoot && samePath(entry.path, activeRoot.path) ? <CheckGlyph /> : undefined,
       onPick: () => switchRoot(entry),
     }));
@@ -731,12 +797,10 @@ export default function App() {
    *   组内绝对路径   → 切到包含它的那个 root，再按「相对那个 root」打开（祖先
    *                    目录照旧展开、行照旧高亮，与点击搜索结果一致）。
    *   组外绝对路径   → 0.4.0 的外部行为：不进树、不高亮、基点不动。
-   * 换基点必须先落盘（见 activateRoot）——包含基点由 prefs.projectRoots 推导。
-   * 视觉结果与在树里点这个文件一致，因此复用 openEntry 与它的脏缓冲守卫；宿主
-   * 请求一律把左侧列表收起并持久化，用户之后重新展开会一直保持到下一次宿主请求。
    */
   const applyHostOpen = useCallback(
     (request: HostOpenRequest) => {
+      const sequence = ++requestSequence.current;
       const requestedWorkspace = workspaceKey(workspaceRef.current);
       setView("files");
       dispatchReview({ type: "document" });
@@ -747,10 +811,10 @@ export default function App() {
       const base = contained ? contained.root : absolute ? null : primaryRootOf(roots);
       const relPath = contained ? contained.rel : rawPath;
 
-      persistPrefs({ treeCollapsed: true });
+      if (!workspaceRef.current?.sessionDirectory) persistPrefs({ treeCollapsed: true });
 
       const show = () => {
-        if (workspaceKey(workspaceRef.current) !== requestedWorkspace) return;
+        if (sequence !== requestSequence.current || workspaceKey(workspaceRef.current) !== requestedWorkspace) return;
         const revision = revisionRef.current;
         // 已经是这个文件：不重装文档，也就不必为脏缓冲再问一遍。
         if (relPath === openPathRef.current) return;
@@ -768,18 +832,20 @@ export default function App() {
             if (revision !== revisionRef.current) return;
             await loadDirectory(parent);
           }
-          if (revision !== revisionRef.current) return;
+          if (revision !== revisionRef.current || sequence !== requestSequence.current) return;
           await openEntry({ path: relPath });
         })();
       };
 
       // 基点没变（也包括「没有项目」与组外路径）：直接开，脏缓冲守卫照旧。
-      if (!base || samePath(activeRootRef.current?.path ?? "", base.path)) {
+      const pending = !base?.session && workspaceRef.current && pendingRoots.current.has(projectKeyOf(workspaceRef.current));
+      if (!base || (!pending && samePath(activeRootRef.current?.path ?? "", base.path))) {
         show();
         return;
       }
       // 要先换基点：换成功再打开；守卫被取消的话基点也不动。
       withGuard(() => {
+        if (sequence !== requestSequence.current || workspaceKey(workspaceRef.current) !== requestedWorkspace) return;
         void activateRoot(base).then((ok) => {
           if (ok) show();
         });
@@ -839,7 +905,7 @@ export default function App() {
           setError(failureMessage(response, t));
           return false;
         } catch (cause) {
-          if (openPathRef.current === target.path) setError(String((cause as Error).message));
+          if (revisionRef.current === revision && documents.get(target.path) === tab) setError(String((cause as Error).message));
           return false;
         } finally {
           setSaving(false);
@@ -932,7 +998,7 @@ export default function App() {
 
   const sidebarPosition = prefs.sidebarPosition === "right" ? "right" : "left";
   const sidebar = useSidebarSize(bodyRef, prefs.sidebarWidth, prefs.splitRatio, width => persistPrefs({ sidebarWidth: width }), sidebarPosition);
-  const repoContext = useMemo<RepoContext | null>(() => root && activeRoot && !remoteReadOnly ? {
+  const repoContext = useMemo<RepoContext | null>(() => root && activeRoot && !activeRoot.session && !remoteReadOnly ? {
     workspacePath: root.path, rootPath: activeRoot.path, projectId: root.projectId,
   } : null, [root, activeRoot?.path, remoteReadOnly]);
   const git = useGitWorkspace(repoContext, (sidebarOpen && view === "git") || (activeReview?.kind === "diff" && activeReview.panel), () => refreshTree());
@@ -1276,17 +1342,24 @@ export default function App() {
     setView(next);
   }, [persistPrefs, refreshGit, view]);
 
-  // 宿主请求在这里分流：历史页位置打开「源代码管理 → 历史」（可选中一条提交），
-  // 其余都是文件路径。历史页不碰编辑器缓冲，所以不需要未保存改动的守卫。
   hostOpenRef.current = (request: HostOpenRequest) => {
     const history = readGitHistoryRequest(request.path);
     if (!history) {
       applyHostOpen(request);
       return;
     }
-    showView("git");
-    setGitSegment("history");
-    if (history.commit) openReview({ kind: "commit", commit: { oid: history.commit, subject: "", author: "", date: "" } });
+    const sequence = ++requestSequence.current;
+    const reveal = () => {
+      if (sequence !== requestSequence.current) return;
+      showView("git");
+      setGitSegment("history");
+      if (history.commit) openReview({ kind: "commit", commit: { oid: history.commit, subject: "", author: "", date: "" } });
+    };
+    if (!root || (!activeRoot?.session && !pendingRoots.current.has(projectKeyOf(root)))) return reveal();
+    const project = resolveSelectedRoot(roots.filter(entry => !entry.session), prefsRef.current.projectRoots[projectKeyOf(root)]);
+    if (project) withGuard(() => {
+      if (sequence === requestSequence.current) void activateRoot(project).then(ok => { if (ok) reveal(); });
+    }, true);
   };
 
   const onWorkbenchKey = (event: React.KeyboardEvent) => {
@@ -1408,6 +1481,7 @@ export default function App() {
             ref={rootButtonRef}
             type="button"
             className="fm-rootchip"
+            data-switched={switchNotice ? true : undefined}
             aria-haspopup="menu"
             aria-expanded={rootMenu !== null}
             aria-label={t("switchFolderNamed", { name: headerName, count: rootCount })}
@@ -1419,17 +1493,17 @@ export default function App() {
               <path d="M3 6h6l2 2h10v12H3z" />
             </svg>
             <span className="fm-rootchip-name">{headerName}</span>
-            <span className="fm-rootchip-hint">{root?.name && root.name !== headerName ? root.name : ""}</span>
+            <span className="fm-rootchip-hint">{!activeRoot?.session && root?.name && root.name !== headerName ? root.name : ""}</span>
             <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="m4 6 4 4 4-4" />
             </svg>
           </button>
         ) : (
-          <span className="fm-rootchip" data-static="true">
+          <span className="fm-rootchip" data-static="true" data-switched={switchNotice ? true : undefined}>
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 6h6l2 2h10v12H3z" />
             </svg>
-            <span className="fm-rootchip-name">{root?.name ?? t("title")}</span>
+            <span className="fm-rootchip-name">{headerName}</span>
           </span>
         )}
 
@@ -1498,6 +1572,7 @@ export default function App() {
         </IconButton>
         </div>
       </header>
+      {(draftParked || switchNotice) && !rootMenu && <div className="fm-root-notice" role="status">{draftParked ? t('draftParked') : switchNotice}</div>}
       {globalError && view !== "artifacts" && <div className="fm-workbench-alert" role="alert">{globalError}</div>}
       {view === "artifacts" && <div id="fm-artifacts" role="tabpanel" aria-labelledby="fm-sidebar-artifacts">
         {remoteReadOnly ? <div className="art-empty">{t("artifactRemote")}</div> : <SessionArtifacts t={t} locale={hostLocale} />}
@@ -1547,7 +1622,7 @@ export default function App() {
                     selection={activeDiff && { path: activeDiff.path, scope: diffScope }} inspected={activeCommit} locale={hostLocale} t={t}
                     onInspect={commit => openReview({ kind: "commit", commit })}
                     onSelect={item => openReview({ kind: "diff", panel: true, ...item })} /> :
-                    <p className="scm-guide">{t(remoteReadOnly ? "remoteReadOnly" : "noWorkspaceTitle")}</p>}
+                    <p className="scm-guide">{t(remoteReadOnly ? "remoteReadOnly" : activeRoot?.session ? "sessionGitHint" : "noWorkspaceTitle")}</p>}
                 </div>
               ) : view === "search" ? (
                 <div className="fm-side-body">
@@ -1697,7 +1772,7 @@ export default function App() {
                 {gitGlyph(openFileGit.status)}
               </span>}
               <button type="button" className="fm-editor-path" title={`${t("copyPath")} · ${displayFilePath}`} aria-label={t("copyPath")}
-                onClick={() => void copyPath(displayFilePath)}>{displayFilePath}</button>
+                onClick={() => void copyPath(displayFilePath)}>{activeRoot?.session ? openFile.path : displayFilePath}</button>
               {options.length > 1 && <Segmented<ViewerMode | "diff"> label={t("viewMode")} panelId="fm-file-view" value={viewMode}
                 options={options.map(({ key }) => ({ value: key, label: t(key === "diff" ? "changes" : MODE_LABEL[key]),
                   detail: key === "diff" && openFileGit && (openFileGit.added || openFileGit.deleted) ? `+${openFileGit.added} −${openFileGit.deleted}` : undefined }))}

@@ -6,6 +6,8 @@
  * 报错而不是静默失败，方便 `pnpm dev` 时看出来自己在宿主外面。
  */
 
+import type { SessionDirectory } from "./roots";
+
 type Bridge = {
   invoke(channel: string, payload?: unknown): Promise<unknown>;
   on(event: string, handler: (payload: unknown) => void): () => void;
@@ -21,6 +23,12 @@ declare global {
 
 export const hasBridge = (): boolean => typeof window.pluginBridge?.invoke === "function";
 
+let scope: { sessionDirectory: SessionDirectory } | { expectedRoot: string } | undefined;
+
+export function bindDirectory(directory?: SessionDirectory | string) {
+  scope = typeof directory === 'string' ? { expectedRoot: directory } : directory ? { sessionDirectory: directory } : undefined;
+}
+
 export async function invoke<T>(channel: string, payload?: unknown): Promise<T> {
   const bridge = window.pluginBridge;
   if (!bridge?.invoke) {
@@ -28,7 +36,11 @@ export async function invoke<T>(channel: string, payload?: unknown): Promise<T> 
       code: "NO_BRIDGE",
     });
   }
-  return (await bridge.invoke(channel, payload ?? {})) as T;
+  const scoped = scope && channel.startsWith("fm.") &&
+    (!channel.startsWith('fm.git.') || 'sessionDirectory' in scope) &&
+    !["fm.workspace", "fm.hello", "fm.prefs.get", "fm.prefs.set", "fm.link.open"].includes(channel);
+  const input = scoped ? { ...scope, ...(typeof payload === "object" ? payload : {}) } : payload ?? {};
+  return (await bridge.invoke(channel, input)) as T;
 }
 
 /** 订阅宿主推送；嵌入态下宿主不会推送，返回的取消函数仍然安全可调。 */

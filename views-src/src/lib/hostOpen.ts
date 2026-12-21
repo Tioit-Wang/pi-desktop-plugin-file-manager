@@ -12,10 +12,6 @@
  * 两条路径带去重：入口查询串与紧随其后的同一条推送只算一次。重复到达的请求
  * 不会第二次打开文件，也就不会用脏缓冲守卫再问用户一遍。
  *
- * 路径形态只有两种：项目内的 POSIX 相对路径（`src/dir/openimage.js`），或者
- * 项目之外的**绝对** OS 路径（会话临时目录 / 附件，如
- * `C:\Users\x\AppData\Roaming\pi-desktop\scratch\<sessionId>\tmp.js`）。绝对
- * 路径在视图侧不参与目录树展开与选中，读写时带 `external` 标记交给主进程。
  */
 
 import { on } from "./bridge";
@@ -28,6 +24,7 @@ export const HOST_OPEN_QUERY_KEY = "piViewOpen";
 
 export type HostOpenRequest = {
   path: string;
+  requestId?: string;
 };
 
 /**
@@ -57,9 +54,9 @@ export function readInitialOpenPath(search: string): string | null {
 /** payload → 打开请求；形状不对的一律忽略（宿主加新字段不该弄坏旧视图）。 */
 export function readOpenRequest(payload: unknown): HostOpenRequest | null {
   if (!payload || typeof payload !== "object") return null;
-  const candidate = payload as { path?: unknown };
+  const candidate = payload as { path?: unknown; requestId?: unknown };
   if (typeof candidate.path !== "string" || !candidate.path.trim()) return null;
-  return { path: candidate.path };
+  return { path: candidate.path, requestId: typeof candidate.requestId === "string" ? candidate.requestId : undefined };
 }
 
 /**
@@ -93,23 +90,19 @@ export function readGitHistoryRequest(location: string): GitHistoryRequest | nul
 export function watchHostOpenRequests(
   onRequest: (request: HostOpenRequest) => void,
 ): () => void {
-  let lastPath: string | null = null;
-
-  const deliver = (request: HostOpenRequest) => {
-    if (request.path === lastPath) return;
-    lastPath = request.path;
-    onRequest(request);
-  };
+  const fromQuery = readInitialOpenPath(window.location.search);
+  let lastId = new URLSearchParams(window.location.search).get("piViewOpenRequestId");
 
   // ② 先订阅：推送是「过了这村没这店」的，晚一步就永远收不到。
   const unsubscribe = on(HOST_OPEN_EVENT, (payload) => {
     const request = readOpenRequest(payload);
-    if (request) deliver(request);
+    if (!request || (request.requestId && request.requestId === lastId)) return;
+    lastId = request.requestId ?? null;
+    onRequest(request);
   });
 
   // ① 查询串同步读掉；它比同一条推送先到，所以推送会被去重挡下。
-  const fromQuery = readInitialOpenPath(window.location.search);
-  if (fromQuery) deliver({ path: fromQuery });
+  if (fromQuery) onRequest({ path: fromQuery });
 
   return () => unsubscribe();
 }

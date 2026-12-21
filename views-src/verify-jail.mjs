@@ -81,6 +81,37 @@ async function main() {
   const { onLoad, onPanelInvoke } = require(pluginMain);
   await onLoad();
 
+  const scratch = join(root, "scratch");
+  mkdirSync(scratch);
+  writeFileSync(join(scratch, "only-in-alpha.txt"), "session copy");
+  const directory = { sessionId: "one", path: scratch, projectPath: alpha };
+  globalThis.pi.session = { getActiveDirectory: async () => directory };
+  const scope = { sessionDirectory: directory, path: "only-in-alpha.txt" };
+  check("session directory is separate from project roots", (await onPanelInvoke("fm.hello")).root.sessionDirectory?.path === scratch);
+  check("session selection reads the session copy", (await onPanelInvoke("fm.read", scope)).text === "session copy");
+  check("a parallel project request still reads the project copy", (await onPanelInvoke("fm.read", { path: scope.path })).text === "alpha\n");
+  check("session selection retains path containment", (await onPanelInvoke("fm.read", { ...scope, path: "../outside.txt" })).code === "ESCAPE");
+  check("a forged session root cannot be used", !(await onPanelInvoke("fm.list", { sessionDirectory: { ...directory, path: root } })).ok);
+  globalThis.pi.session.getActiveDirectory = async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+  for (const channel of ['fm.hello', 'fm.workspace']) {
+    check(`${channel} preserves the project when scratch is unavailable`, (await onPanelInvoke(channel)).root?.path === alpha);
+  }
+  check('a discovery error never redirects a session save', !(await onPanelInvoke('fm.write', { ...scope, text: 'stale' })).ok);
+  check('a stale project request cannot read a sibling', (await onPanelInvoke('fm.read', { path: scope.path, expectedRoot: beta })).code === 'WORKSPACE_CHANGED');
+  globalThis.pi.workspace.get = async () => null;
+  check('unavailable scratch does not invent a project', !(await onPanelInvoke('fm.workspace')).root);
+  globalThis.pi.session.getActiveDirectory = async () => ({ ...directory, projectPath: null });
+  check("a temporary session has its own workspace", (await onPanelInvoke("fm.hello")).root?.path === scratch);
+  globalThis.pi.session.getActiveDirectory = async () => null;
+  check("a stale save never falls through to the project", (await onPanelInvoke("fm.write", { ...scope, text: "stale" })).code === "WORKSPACE_CHANGED");
+  delete globalThis.pi.session;
+  globalThis.pi.workspace.get = async () => workspace;
+  const saveSettings = globalThis.pi.plugin.setSettings;
+  globalThis.pi.plugin.setSettings = async () => { throw new Error('settings unavailable'); };
+  check('failed root persistence is reported', !(await onPanelInvoke('fm.prefs.set', { partial: { projectRoots: { 'p:grp-1': beta } } })).ok);
+  check('failed persistence keeps the active root', (await onPanelInvoke('fm.read', { path: scope.path, expectedRoot: alpha })).text === 'alpha\n');
+  globalThis.pi.plugin.setSettings = saveSettings;
+
   console.log("1. 初始基点 = 主根");
   const hello = await onPanelInvoke("fm.hello", {});
   check("hello 报的是主根（工作区）", hello.root.path === alpha, hello.root.path);
